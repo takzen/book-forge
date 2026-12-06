@@ -46,6 +46,7 @@ next-env.d.ts
 /data/exports/
 /data/uploads/
 /data/*.txt
+/data/*.json
 
 # Local agent & planning files
 PLAN.md

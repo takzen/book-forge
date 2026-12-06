@@ -58,6 +58,11 @@ export async function GET(
     await page.goto(printUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await page.evaluate(() => document.fonts.ready);
     await page.waitForLoadState("load", { timeout: 60_000 }).catch(() => {});
+    // The table of contents is numbered from a measured layout; wait until the
+    // page reports the numbers are in, rather than printing blanks.
+    await page
+      .waitForSelector("html[data-paginated]", { state: "attached", timeout: 30_000 })
+      .catch(() => console.warn("PDF: pagination flag not set, printing without it"));
 
     await page.emulateMedia({ media: "print" });
 

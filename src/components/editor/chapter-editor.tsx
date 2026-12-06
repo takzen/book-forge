@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
   type ChangeEvent,
   type KeyboardEvent,
@@ -8,30 +9,46 @@ import {
   useMemo,
   useRef,
   useState,
+  useTransition,
 } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   autosaveChapterAction,
+  changeChapterTypeAction,
+  createPartAction,
   createTocChapterAction,
+  extractPartFromChapterAction,
   refreshTocContentAction,
 } from "@/app/books/[bookId]/actions";
-import { isTocChapter } from "@/lib/chapters";
-import { countWords, splitContentIntoPages } from "@/lib/pagination";
+import { useBookPageMap } from "@/components/pagination/book-page-map";
+import { ManuscriptFlowContent, TocFlowContent } from "@/components/pagination/flow-content";
+import { PagedFlow } from "@/components/pagination/paged-flow";
+import {
+  annotateManuscript,
+  countWords,
+  extractLeadingPartHeading,
+  isPartChapter,
+  isSectionChapter,
+  isTocChapter,
+} from "@/lib/chapters";
+import { FRONT_MATTER_PAGES, type PageLayout } from "@/lib/page-layout";
 
 type ChapterEditorProps = {
   bookId: string;
   chapterId: string;
   initialTitle: string;
+  initialSubtitle?: string;
   initialContent: string;
   chapterType?: string;
-  bookTitle?: string;
-  bookFormat?: string;
-  startPageNumber?: number;
-  /** Typography taken from the book's saved settings. */
-  fontFamily?: "serif" | "sans" | "mono";
-  fontSizePt?: number;
-  lineHeight?: number;
+  /** Page size, margins and typography from the book's settings. */
+  layout: PageLayout;
+  /** Every chapter of the book, for page numbering and the contents flow. */
+  bookChapters: {
+    id: string;
+    title: string;
+    subtitle?: string;
+    content: string;
+    type?: string | null;
+  }[];
   hasError?: boolean;
 };
 
@@ -41,39 +58,22 @@ type SaveState = "idle" | "saving" | "error";
 type SaveStatus = "saved" | "saving" | "unsaved" | "error";
 type ViewMode = "split" | "editor" | "preview";
 
-/**
- * Only the formats the rest of the app knows about. A "b5" entry used to live
- * here alone — it had no counterpart in the book format type, the page-size
- * selector, the preview or the print layout.
- */
-const formatDimensions: Record<string, { name: string; widthMm: number; heightMm: number }> = {
-  a5: { name: "A5", widthMm: 148, heightMm: 210 },
-  "six-by-nine": { name: "6 × 9 in", widthMm: 152.4, heightMm: 228.6 },
-  a4: { name: "A4", widthMm: 210, heightMm: 297 },
-};
-
-const FONT_CLASSES: Record<string, string> = {
-  serif: "font-book-serif",
-  sans: "font-book-sans",
-  mono: "font-book-mono",
-};
-
 export function ChapterEditor({
   bookId,
   chapterId,
   initialTitle,
+  initialSubtitle = "",
   initialContent,
   chapterType = "chapter",
-  bookTitle = "",
-  bookFormat = "a5",
-  startPageNumber = 1,
-  fontFamily = "serif",
-  fontSizePt = 11,
-  lineHeight = 1.6,
+  layout,
+  bookChapters,
   hasError = false,
 }: ChapterEditorProps) {
+  const router = useRouter();
+  const [isSwitchingType, startTypeTransition] = useTransition();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [title, setTitle] = useState(initialTitle);
+  const [subtitle, setSubtitle] = useState(initialSubtitle);
   const [content, setContent] = useState(initialContent);
   const [saveState, setSaveState] = useState<SaveState>(hasError ? "error" : "idle");
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null);
@@ -81,20 +81,55 @@ export function ChapterEditor({
   const [uploadError, setUploadError] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("split");
   const isTocPage = isTocChapter({ id: chapterId, title, type: chapterType });
-  const currentFormat = formatDimensions[bookFormat] || formatDimensions.a5;
-  const fontClass = FONT_CLASSES[fontFamily] ?? "font-book-serif";
+  const isPartPage = isPartChapter({ id: chapterId, title, type: chapterType });
+  const isSectionPage = isSectionChapter({ id: chapterId, title, type: chapterType });
+  const currentKind: "chapter" | "part" | "section" = isPartPage
+    ? "part"
+    : isSectionPage
+      ? "section"
+      : "chapter";
+
+  // Saved manuscript structure for stable page-map measurement across the whole book.
+  const { tocSegments, mapChapters } = useMemo(() => {
+    const annotated = annotateManuscript(bookChapters);
+    return {
+      tocSegments: annotated
+        .filter((entry) => entry.kind === "toc")
+        .map((entry) => ({ id: entry.item.id, content: entry.item.content })),
+      mapChapters: annotated
+        .filter((entry) => entry.kind !== "toc")
+        .map((entry) => ({
+          id: entry.item.id,
+          title: entry.item.title.trim() || entry.autoLabel || "Bez tytułu",
+          subtitle: entry.item.subtitle ?? "",
+          content: entry.item.content,
+          kind: (entry.kind === "part" ? "part" : "chapter") as "part" | "chapter",
+          eyebrow: entry.eyebrow,
+          tocTitle: entry.tocTitle,
+          inPart: entry.parentPartId !== null,
+        })),
+    };
+  }, [bookChapters]);
+
+  // Live metadata for the currently edited item (reflects unsaved title immediately).
+  const liveAnnotation = useMemo(() => {
+    const liveList = bookChapters.map((ch) =>
+      ch.id === chapterId ? { ...ch, title, subtitle, type: chapterType } : ch
+    );
+    return annotateManuscript(liveList).find((entry) => entry.item.id === chapterId);
+  }, [bookChapters, chapterId, title, subtitle, chapterType]);
+
+  // Page numbers for the whole book, from the saved text of every chapter.
+  const { pageMap, measurers } = useBookPageMap({
+    layout,
+    tocSegments,
+    chapters: mapChapters,
+  });
 
   // Calculate live statistics
   const wordCount = countWords(content);
   const charCount = content.length;
   const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
-
-  // Same estimator the running page numbers use, so the sheet the reader sees
-  // here and the number printed under it always agree.
-  const bookPages = useMemo(
-    () => splitContentIntoPages(content, bookFormat),
-    [content, bookFormat]
-  );
 
   /**
    * What the server currently holds. Keeping it as state (rather than deriving
@@ -104,11 +139,14 @@ export function ChapterEditor({
    */
   const [savedSnapshot, setSavedSnapshot] = useState({
     title: initialTitle,
+    subtitle: initialSubtitle,
     content: initialContent,
   });
 
   const isDirty =
-    title !== savedSnapshot.title || content !== savedSnapshot.content;
+    title !== savedSnapshot.title ||
+    subtitle !== savedSnapshot.subtitle ||
+    content !== savedSnapshot.content;
 
   const saveStatus: SaveStatus =
     saveState === "saving"
@@ -121,7 +159,7 @@ export function ChapterEditor({
 
   // Perform save
   const performSave = useCallback(
-    async (currentTitle: string, currentContent: string) => {
+    async (currentTitle: string, currentSubtitle: string, currentContent: string) => {
       if (!currentTitle.trim()) {
         setSaveState("error");
         return;
@@ -132,11 +170,16 @@ export function ChapterEditor({
           bookId,
           chapterId,
           title: currentTitle,
+          subtitle: currentSubtitle,
           content: currentContent,
         });
 
         if (result.success) {
-          setSavedSnapshot({ title: currentTitle, content: currentContent });
+          setSavedSnapshot({
+            title: currentTitle,
+            subtitle: currentSubtitle,
+            content: currentContent,
+          });
           setSaveState("idle");
           setLastSavedAt(new Date());
         } else {
@@ -152,16 +195,50 @@ export function ChapterEditor({
   // Debounced autosave. The effect only schedules work; it no longer sets state
   // synchronously on every render pass.
   useEffect(() => {
-    if (title === savedSnapshot.title && content === savedSnapshot.content) {
+    if (
+      title === savedSnapshot.title &&
+      subtitle === savedSnapshot.subtitle &&
+      content === savedSnapshot.content
+    ) {
       return;
     }
 
     const timer = setTimeout(() => {
-      performSave(title, content);
+      performSave(title, subtitle, content);
     }, 1500);
 
     return () => clearTimeout(timer);
-  }, [title, content, savedSnapshot, performSave]);
+  }, [title, subtitle, content, savedSnapshot, performSave]);
+
+  const detectedPart = useMemo(() => {
+    if (isTocPage || isPartPage) return null;
+    return extractLeadingPartHeading(content);
+  }, [content, isTocPage, isPartPage]);
+
+  function handleChangeType(nextType: "chapter" | "part" | "section") {
+    if (nextType === currentKind) return;
+    startTypeTransition(async () => {
+      if (isDirty && title.trim()) {
+        await performSave(title, subtitle, content);
+      }
+      await changeChapterTypeAction(bookId, chapterId, nextType);
+      router.refresh();
+    });
+  }
+
+  function handleExtractPart() {
+    startTypeTransition(async () => {
+      if (isDirty && title.trim()) {
+        await performSave(title, subtitle, content);
+      }
+      const res = await extractPartFromChapterAction(bookId, chapterId);
+      if (res.success) {
+        setContent(res.remainingContent);
+        setSavedSnapshot((prev) => ({ ...prev, content: res.remainingContent }));
+        router.refresh();
+      }
+    });
+  }
 
   // Warn on closing window if unsaved
   useEffect(() => {
@@ -247,7 +324,7 @@ export function ChapterEditor({
 
     if (isMeta && e.key.toLowerCase() === "s") {
       e.preventDefault();
-      performSave(title, content);
+      performSave(title, subtitle, content);
       return;
     }
 
@@ -329,14 +406,81 @@ export function ChapterEditor({
       {/* Top Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#1d241d]/15 pb-4">
         <div>
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-bold tracking-[0.18em] text-[#b15636] uppercase">
-              Chapter Editor
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[0.7rem] font-extrabold tracking-[0.14em] uppercase ${
+                isPartPage
+                  ? "bg-[#b15636] text-[#fdfaf3]"
+                  : isTocPage
+                    ? "bg-[#e5d2bd] text-[#52604e]"
+                    : liveAnnotation?.isUnnumbered
+                      ? "bg-[#d9d0be] text-[#4c5347]"
+                      : "bg-[#284c42]/12 text-[#284c42]"
+              }`}
+            >
+              {isTocPage
+                ? "Spis treści"
+                : isPartPage
+                  ? (liveAnnotation?.autoLabel ?? "Dział")
+                  : liveAnnotation?.isUnnumbered
+                    ? liveAnnotation?.parentPartLabel
+                      ? `${liveAnnotation.parentPartLabel} › Dodatek`
+                      : "Sekcja / Dodatek"
+                    : liveAnnotation?.parentPartLabel
+                      ? `${liveAnnotation.parentPartLabel} › ${liveAnnotation.autoLabel ?? "Rozdział"}`
+                      : (liveAnnotation?.autoLabel ?? "Rozdział")}
             </span>
+
+            {!isTocPage && (
+              <div
+                className="inline-flex items-center rounded-lg border border-[#1d241d]/15 bg-[#e9e1d3]/60 p-0.5 text-[0.68rem] font-bold"
+                title="Typ tej strony w strukturze książki"
+              >
+                {(
+                  [
+                    ["chapter", "Rozdział", "Numerowany rozdział (1, 2, 3…)"],
+                    ["part", "Część", "Strona działowa (Część I, II… lub Dodatki)"],
+                    ["section", "Dodatek / Sekcja", "Strona bez numeru rozdziału (np. Wstęp, Słowniczek, Bibliografia)"],
+                  ] as const
+                ).map(([kindOption, label, tooltip]) => (
+                  <button
+                    key={kindOption}
+                    type="button"
+                    onClick={() => handleChangeType(kindOption)}
+                    disabled={isSwitchingType}
+                    title={tooltip}
+                    className={`rounded-md px-2 py-0.5 transition disabled:opacity-50 ${
+                      currentKind === kindOption
+                        ? kindOption === "part"
+                          ? "bg-[#b15636] text-[#fdfaf3] shadow-xs"
+                          : "bg-[#fdfaf3] text-[#1d241d] shadow-xs"
+                        : "text-[#66705f] hover:text-[#1d241d]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {!isTocPage && !isPartPage && (
+              <form action={createPartAction} className="inline">
+                <input type="hidden" name="bookId" value={bookId} />
+                <input type="hidden" name="beforeChapterId" value={chapterId} />
+                <button
+                  type="submit"
+                  title="Wstaw nową stronę działową (Część I, II, III…) bezpośrednio przed tym elementem"
+                  className="rounded-lg border border-[#b15636]/35 bg-[#fdfaf3] px-2.5 py-0.5 text-[0.7rem] font-bold text-[#b15636] transition hover:border-[#b15636] hover:bg-[#b15636] hover:text-[#fdfaf3]"
+                >
+                  + Wstaw część przed tym
+                </button>
+              </form>
+            )}
+
             {saveStatus === "saved" && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#557549]/15 px-2.5 py-0.5 text-xs font-bold text-[#3e5934]">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#557549]" />
-                Saved locally {lastSavedAt && `(${lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`}
+                Zapisano {lastSavedAt && `(${lastSavedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })})`}
               </span>
             )}
             {saveStatus === "saving" && (
@@ -345,17 +489,17 @@ export function ChapterEditor({
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                 </svg>
-                Saving changes…
+                Zapisywanie…
               </span>
             )}
             {saveStatus === "unsaved" && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#e9e1d3] px-2.5 py-0.5 text-xs font-semibold text-[#66705f]">
-                ● Unsaved changes
+                ● Niezapisane zmiany
               </span>
             )}
             {saveStatus === "error" && (
               <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-700">
-                ⚠ Save error (check title)
+                ⚠ Błąd zapisu (sprawdź tytuł)
               </span>
             )}
           </div>
@@ -400,56 +544,78 @@ export function ChapterEditor({
           {/* Explicit Save Button */}
           <button
             type="button"
-            onClick={() => performSave(title, content)}
+            onClick={() => performSave(title, subtitle, content)}
             disabled={saveStatus === "saving"}
-            title="Save changes (Ctrl+S / Cmd+S)"
+            title="Zapisz zmiany (Ctrl+S / Cmd+S)"
             className="flex items-center gap-1.5 rounded-full bg-[#1d241d] px-4 py-2 text-xs font-bold text-[#f8f1dd] transition hover:bg-[#284c42] disabled:opacity-50"
           >
-            <span>Save</span>
+            <span>Zapisz</span>
             <span className="hidden text-[0.65rem] opacity-60 sm:inline">⌘S</span>
           </button>
         </div>
       </div>
 
-      {/* Chapter Title Field */}
-      <div className="mt-6">
+      {/* Chapter / Part Title & Subtitle Fields */}
+      <div className="mt-5 space-y-1.5">
+        {!isTocPage && liveAnnotation?.eyebrow && (
+          <p
+            title="Numeracja automatyczna — aktualizuje się sama przy przesuwaniu elementów w panelu bocznym"
+            className={`text-xs font-extrabold tracking-[0.22em] uppercase ${
+              isPartPage ? "text-[#b15636]" : "text-[#66705f]"
+            }`}
+          >
+            {liveAnnotation.eyebrow}
+          </p>
+        )}
         <input
           name="title"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           maxLength={180}
           required
-          placeholder="Chapter title..."
-          className="w-full bg-transparent font-serif text-3xl font-bold tracking-[-0.04em] text-[#1d241d] outline-none placeholder:text-[#1d241d]/30 sm:text-5xl"
+          placeholder={
+            isPartPage
+              ? "Tytuł części (np. Początek drogi)..."
+              : isTocPage
+                ? "Tytuł strony spisu..."
+                : "Tytuł rozdziału..."
+          }
+          className="w-full bg-transparent font-serif text-3xl font-bold tracking-[-0.04em] text-[#1d241d] outline-none placeholder:text-[#1d241d]/30 sm:text-4xl"
         />
+        {!isTocPage && (
+          <input
+            name="subtitle"
+            value={subtitle}
+            onChange={(e) => setSubtitle(e.target.value)}
+            maxLength={240}
+            placeholder={
+              isPartPage
+                ? "Podtytuł lub motto części (opcjonalnie)..."
+                : "Podtytuł rozdziału (opcjonalnie)..."
+            }
+            className="w-full border-b border-transparent bg-transparent pb-1 font-serif text-base italic text-[#52604e] outline-none transition placeholder:text-[#52604e]/45 focus:border-[#b15636]/40 sm:text-lg"
+          />
+        )}
       </div>
 
       {/* Toolbar */}
-      <div className="mt-5 flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#1d241d]/15 bg-[#fdfaf3] p-2 text-sm text-[#52604e] shadow-xs">
-        {/* Headings */}
-        <button
-          type="button"
-          onClick={() => prefixLines("# ")}
-          title="Heading 1"
-          className="rounded-lg px-2 py-1 font-serif font-bold hover:bg-[#e9e1d3] hover:text-[#1d241d]"
-        >
-          H1
-        </button>
+      <div className="mt-4 flex flex-wrap items-center gap-1.5 rounded-2xl border border-[#1d241d]/15 bg-[#fdfaf3] p-2 text-sm text-[#52604e] shadow-xs">
+        {/* Book-friendly section headings */}
         <button
           type="button"
           onClick={() => prefixLines("## ")}
-          title="Heading 2"
-          className="rounded-lg px-2 py-1 font-serif font-bold hover:bg-[#e9e1d3] hover:text-[#1d241d]"
+          title="Wstaw śródtytuł / podtytuł sekcji wewnątrz rozdziału (##)"
+          className="rounded-lg bg-[#e9e1d3]/65 px-2.5 py-1 text-xs font-bold text-[#1d241d] transition hover:bg-[#b15636] hover:text-[#fdfaf3]"
         >
-          H2
+          § Podtytuł sekcji
         </button>
         <button
           type="button"
           onClick={() => prefixLines("### ")}
-          title="Heading 3"
-          className="rounded-lg px-2 py-1 font-serif font-bold hover:bg-[#e9e1d3] hover:text-[#1d241d]"
+          title="Wstaw mniejszy nagłówek podrozdziału (###)"
+          className="rounded-lg bg-[#e9e1d3]/40 px-2.5 py-1 text-xs font-semibold text-[#52604e] transition hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
-          H3
+          Podrozdział
         </button>
 
         <span className="mx-1 h-5 w-[1px] bg-[#1d241d]/15" />
@@ -457,24 +623,24 @@ export function ChapterEditor({
         {/* Text styling */}
         <button
           type="button"
-          onClick={() => wrapSelection("**", "**", "bold text")}
-          title="Bold (Ctrl+B)"
+          onClick={() => wrapSelection("**", "**", "pogrubiony tekst")}
+          title="Pogrubienie (Ctrl+B)"
           className="rounded-lg px-2.5 py-1 font-bold hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
           B
         </button>
         <button
           type="button"
-          onClick={() => wrapSelection("*", "*", "italic text")}
-          title="Italic (Ctrl+I)"
+          onClick={() => wrapSelection("*", "*", "kursywa")}
+          title="Kursywa (Ctrl+I)"
           className="rounded-lg px-2.5 py-1 italic hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
           I
         </button>
         <button
           type="button"
-          onClick={() => wrapSelection("~~", "~~", "strikethrough")}
-          title="Strikethrough"
+          onClick={() => wrapSelection("~~", "~~", "przekreślenie")}
+          title="Przekreślenie"
           className="rounded-lg px-2.5 py-1 line-through hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
           S
@@ -486,39 +652,39 @@ export function ChapterEditor({
         <button
           type="button"
           onClick={() => prefixLines("> ")}
-          title="Quote"
+          title="Cytat / motto"
           className="rounded-lg px-2.5 py-1 font-serif hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
-          ❝ Quote
+          ❝ Cytat
         </button>
         <button
           type="button"
           onClick={() => prefixLines("- ")}
-          title="Bullet List"
+          title="Lista punktowana"
           className="rounded-lg px-2.5 py-1 hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
-          • List
+          • Lista
         </button>
         <button
           type="button"
           onClick={() => prefixLines("1. ")}
-          title="Numbered List"
+          title="Lista numerowana"
           className="rounded-lg px-2.5 py-1 hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
-          1. Numbered
+          1. Numerowana
         </button>
         <button
           type="button"
-          onClick={() => wrapSelection("`", "`", "code")}
-          title="Inline Code"
+          onClick={() => wrapSelection("`", "`", "kod")}
+          title="Kod w linii"
           className="rounded-lg px-2.5 py-1 font-mono text-xs hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
           &lt;/&gt;
         </button>
         <button
           type="button"
-          onClick={() => insertBlock("\n```\n// Code block here\n```\n")}
-          title="Code Block"
+          onClick={() => insertBlock("\n```\n// Kod\n```\n")}
+          title="Blok kodu"
           className="rounded-lg px-2.5 py-1 font-mono text-xs hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
           ```
@@ -526,14 +692,14 @@ export function ChapterEditor({
         <button
           type="button"
           onClick={() => insertBlock("\n\n---\n\n")}
-          title="Horizontal Divider"
+          title="Separator sceny / podział"
           className="rounded-lg px-2.5 py-1 hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
-          ― Divider
+          ― Separator
         </button>
         <button
           type="button"
-          onClick={() => wrapSelection("[", "](https://...)", "link text")}
+          onClick={() => wrapSelection("[", "](https://...)", "tekst linku")}
           title="Link (Ctrl+K)"
           className="rounded-lg px-2.5 py-1 hover:bg-[#e9e1d3] hover:text-[#1d241d]"
         >
@@ -551,7 +717,7 @@ export function ChapterEditor({
             onChange={insertImage}
             disabled={uploading}
           />
-          <span>🖼 {uploading ? "Uploading…" : "Add image"}</span>
+          <span>🖼 {uploading ? "Wgrywanie…" : "Dodaj obraz"}</span>
         </label>
 
         {/* Generate / Refresh / Add Table of Contents pages */}
@@ -563,10 +729,10 @@ export function ChapterEditor({
                 const res = await refreshTocContentAction(bookId, chapterId);
                 if (res.success && res.content) {
                   setContent(res.content);
-                  performSave(title, res.content);
+                  performSave(title, subtitle, res.content);
                 }
               }}
-              title="Odśwież rozdziały dla tej strony spisu treści"
+              title="Odśwież części i rozdziały dla tej strony spisu treści"
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#284c42]/10 px-2.5 py-1 text-xs font-bold text-[#284c42] transition hover:bg-[#284c42] hover:text-[#f8f1dd]"
             >
               <span>📑</span>
@@ -594,6 +760,27 @@ export function ChapterEditor({
         </div>
       )}
 
+      {/* Smart 1-click extraction when a chapter starts with `# Część ...` */}
+      {detectedPart && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#b15636]/35 bg-[#fdf5ec] px-4 py-2.5 text-xs text-[#523424]">
+          <div className="min-w-0">
+            <span className="font-bold text-[#b15636]">Wykryto nagłówek części w treści:</span>{" "}
+            <span className="font-semibold text-[#1d241d]">„{detectedPart.rawHeading}”</span>
+            {detectedPart.partSubtitle && (
+              <span className="italic text-[#66705f]"> — {detectedPart.partSubtitle}</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleExtractPart}
+            disabled={isSwitchingType}
+            className="shrink-0 rounded-full bg-[#b15636] px-3.5 py-1.5 text-xs font-bold text-[#fdfaf3] shadow-xs transition hover:bg-[#964225] disabled:opacity-50"
+          >
+            ✨ Wydziel jako stronę Części przed tym rozdziałem
+          </button>
+        </div>
+      )}
+
       {/* Editor & Preview Panes */}
       <div className="mt-4 flex-1 min-h-0 grid gap-6 xl:grid-cols-2">
         {/* Editor Pane */}
@@ -609,7 +796,11 @@ export function ChapterEditor({
               value={content}
               onChange={(e) => setContent(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Wpisz treść rozdziału..."
+              placeholder={
+                isPartPage
+                  ? "Opcjonalne wprowadzenie, motto lub dedykacja na stronie działowej (możesz zostawić puste)..."
+                  : "Wpisz treść rozdziału..."
+              }
               className="h-full w-full resize-none overflow-y-auto rounded-2xl border border-[#1d241d]/15 bg-[#fdfaf3] p-6 font-mono text-sm leading-relaxed text-[#2a332a] outline-none transition focus:border-[#b15636] focus:ring-4 focus:ring-[#b15636]/10"
               spellCheck
             />
@@ -622,61 +813,44 @@ export function ChapterEditor({
             <div className="mb-2 flex shrink-0 items-center justify-between text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">
               <span>Podgląd</span>
             </div>
-            {/* Real eBook Page Viewport with Fixed-Height Sheets */}
-            <div className="flex h-full w-full min-h-0 flex-col items-center overflow-y-auto rounded-2xl border border-[#1d241d]/15 bg-[#ded7c8]/50 p-4 sm:p-8 shadow-inner space-y-8">
-              {bookPages.map((pageText, pageIndex) => (
-                <div
-                  key={pageIndex}
-                  style={{
-                    width: `${currentFormat.widthMm * 3.78}px`,
-                    height: `${currentFormat.heightMm * 3.78}px`,
-                  }}
-                  className="book-page chapter-page shrink-0 bg-white p-10 sm:p-14 shadow-2xl transition flex flex-col justify-between overflow-hidden"
+            {/*
+              Laid out with the same engine, CSS and page geometry as the PDF:
+              what breaks onto the next sheet here breaks there too, and the
+              folio is the page number the printed book will carry.
+            */}
+            <div className="flex h-full w-full min-h-0 flex-col items-center gap-8 overflow-y-auto rounded-2xl border border-[#1d241d]/15 bg-[#ded7c8]/50 p-4 shadow-inner sm:p-8">
+              {isTocPage ? (
+                <PagedFlow
+                  layout={layout}
+                  className="toc-flow"
+                  startPage={FRONT_MATTER_PAGES + 1}
+                  textColor="#1d241d"
+                  sheetClassName="shadow-2xl"
                 >
-                  {/* Header running title (Żywa pagina) */}
-                  <div className="flex items-center justify-between border-b border-[#1d241d]/10 pb-3 text-[0.75rem] text-[#66705f] shrink-0">
-                    <span className="font-serif italic truncate max-w-[220px]" title={bookTitle}>
-                      {bookTitle || "Książka"}
-                    </span>
-                    <span className="font-sans uppercase tracking-wider text-[0.7rem] text-[#b15636] font-semibold truncate max-w-[240px]">
-                      {title.trim() || "Rozdział"}
-                    </span>
-                  </div>
-
-                  {/* Chapter Content Body */}
-                  <div className="flex-1 min-h-0 py-6 overflow-hidden">
-                    {pageIndex === 0 && (
-                      <div className="mb-6 shrink-0">
-                        <h2 className="font-serif text-3xl font-bold tracking-tight text-[#1d241d]">
-                          {title || "Bez tytułu"}
-                        </h2>
-                        <div className="mt-4 h-[1px] w-12 bg-[#b15636]" />
-                      </div>
+                  <TocFlowContent
+                    segments={tocSegments.map((segment) =>
+                      segment.id === chapterId ? { ...segment, content } : segment
                     )}
-
-                    <article
-                      className={`book-prose ${fontClass} text-[#222822]`}
-                      style={{
-                        fontSize: `${fontSizePt}pt`,
-                        lineHeight,
-                      }}
-                    >
-                      {pageText.trim() ? (
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{pageText}</ReactMarkdown>
-                      ) : (
-                        <p className="font-sans text-sm italic text-[#8c9785]">
-                          Prawa strona od razu pokazuje sformatowany tekst tak, jak widzi go czytelnik w gotowej książce.
-                        </p>
-                      )}
-                    </article>
-                  </div>
-
-                  {/* Page Footer (tylko numeracja) */}
-                  <div className="border-t border-[#1d241d]/10 pt-3 text-center text-xs font-mono text-[#66705f] shrink-0">
-                    {startPageNumber + pageIndex}
-                  </div>
-                </div>
-              ))}
+                    autoEntries={[]}
+                  />
+                </PagedFlow>
+              ) : (
+                <PagedFlow
+                  layout={layout}
+                  startPage={pageMap?.chapterStart[chapterId] ?? null}
+                  textColor="#1d241d"
+                  sheetClassName="shadow-2xl"
+                >
+                  <ManuscriptFlowContent
+                    kind={isPartPage ? "part" : "chapter"}
+                    title={title.trim() || liveAnnotation?.autoLabel || "Bez tytułu"}
+                    subtitle={subtitle}
+                    eyebrow={liveAnnotation?.eyebrow}
+                    content={content}
+                  />
+                </PagedFlow>
+              )}
+              {measurers}
             </div>
           </div>
         )}

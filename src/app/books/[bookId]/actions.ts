@@ -5,7 +5,9 @@ import { redirect } from "next/navigation";
 import {
   type BookSettingsInput,
   createChapter,
+  createPart,
   createTocChapter,
+  extractPartFromChapter,
   generateTocMarkdown,
   deleteBook,
   deleteChapter,
@@ -14,18 +16,89 @@ import {
   updateBook,
   updateBookSettings,
   updateChapter,
+  updateChapterType,
 } from "@/lib/books";
 
 export async function createChapterAction(formData: FormData) {
   const bookId = String(formData.get("bookId") ?? "");
+  const afterPartId = String(formData.get("afterPartId") ?? "").trim() || undefined;
+  const rawType = String(formData.get("type") ?? "").trim();
+  const type = rawType === "section" ? "section" : undefined;
 
   if (!bookId || !getBook(bookId)) {
     redirect("/dashboard");
   }
 
-  const chapterId = createChapter(bookId);
+  const chapterId = createChapter(bookId, { afterPartId, type });
   revalidatePath(`/books/${bookId}`);
   redirect(`/books/${bookId}?chapter=${chapterId}`);
+}
+
+export async function createPartAction(formData: FormData) {
+  const bookId = String(formData.get("bookId") ?? "");
+  const title = String(formData.get("title") ?? "").trim().slice(0, 180);
+  const subtitle = String(formData.get("subtitle") ?? "").trim().slice(0, 240);
+  const beforeChapterId = String(formData.get("beforeChapterId") ?? "").trim() || undefined;
+  const position = String(formData.get("position") ?? "").trim();
+
+  if (!bookId || !getBook(bookId)) {
+    redirect("/dashboard");
+  }
+
+  let resolvedBeforeId = beforeChapterId;
+  let atStart = false;
+  if (position === "start") {
+    atStart = true;
+    resolvedBeforeId = undefined;
+  } else if (position === "end") {
+    resolvedBeforeId = undefined;
+  } else if (position.startsWith("before:")) {
+    resolvedBeforeId = position.slice("before:".length);
+  }
+
+  const partId = createPart(bookId, {
+    title: title || undefined,
+    subtitle: subtitle || undefined,
+    beforeChapterId: resolvedBeforeId,
+    atStart,
+  });
+  revalidatePath(`/books/${bookId}`);
+  revalidatePath(`/books/${bookId}/preview`);
+  redirect(`/books/${bookId}?chapter=${partId}`);
+}
+
+export async function extractPartFromChapterAction(bookId: string, chapterId: string) {
+  if (!bookId || !chapterId || !getBook(bookId)) {
+    return { success: false as const };
+  }
+
+  const result = extractPartFromChapter(bookId, chapterId);
+  if (!result) {
+    return { success: false as const };
+  }
+
+  revalidatePath(`/books/${bookId}`);
+  revalidatePath(`/books/${bookId}/preview`);
+  return {
+    success: true as const,
+    partId: result.partId,
+    remainingContent: result.remainingContent,
+  };
+}
+
+export async function changeChapterTypeAction(
+  bookId: string,
+  chapterId: string,
+  nextType: "chapter" | "part" | "section"
+) {
+  if (!bookId || !chapterId || !getBook(bookId)) {
+    return { success: false };
+  }
+
+  updateChapterType(bookId, chapterId, nextType);
+  revalidatePath(`/books/${bookId}`);
+  revalidatePath(`/books/${bookId}/preview`);
+  return { success: true };
 }
 
 export async function createTocChapterAction(formData: FormData) {
@@ -100,23 +173,27 @@ export async function reorderChaptersAction(
 
 export async function autosaveChapterAction(
   inputOrFormData:
-    | { bookId: string; chapterId: string; title: string; content: string }
+    | { bookId: string; chapterId: string; title: string; subtitle?: string; content: string }
     | FormData
 ) {
   let bookId = "";
   let chapterId = "";
   let title = "";
+  let subtitle: string | undefined;
   let content = "";
 
   if ("get" in inputOrFormData) {
     bookId = String(inputOrFormData.get("bookId") ?? "");
     chapterId = String(inputOrFormData.get("chapterId") ?? "");
     title = String(inputOrFormData.get("title") ?? "").trim();
+    const rawSubtitle = inputOrFormData.get("subtitle");
+    subtitle = rawSubtitle !== null ? String(rawSubtitle).trim() : undefined;
     content = String(inputOrFormData.get("content") ?? "");
   } else {
     bookId = inputOrFormData.bookId;
     chapterId = inputOrFormData.chapterId;
     title = inputOrFormData.title.trim();
+    subtitle = inputOrFormData.subtitle !== undefined ? inputOrFormData.subtitle.trim() : undefined;
     content = inputOrFormData.content;
   }
 
@@ -125,13 +202,15 @@ export async function autosaveChapterAction(
     !chapterId ||
     !title ||
     title.length > 180 ||
+    (subtitle !== undefined && subtitle.length > 240) ||
     content.length > 1_000_000
   ) {
     return { success: false, error: "Invalid content length or empty title" };
   }
 
-  updateChapter({ bookId, chapterId, title, content });
+  updateChapter({ bookId, chapterId, title, subtitle, content });
   revalidatePath(`/books/${bookId}`);
+  revalidatePath(`/books/${bookId}/preview`);
   return { success: true };
 }
 

@@ -9,9 +9,19 @@ import {
   CoverArtwork,
   type CoverDesignState,
   type CoverElement,
+  DEFAULT_PADDING,
   coverBackgroundStyle,
+  elementBackground,
   getCoverAspect,
 } from "@/components/cover/cover-artwork";
+import {
+  AnglePicker,
+  ColorRow,
+  FillSwatch,
+  InspectorSection,
+  Segmented,
+  SliderRow,
+} from "@/components/cover/cover-controls";
 
 export type { CoverDesignState, CoverElement };
 
@@ -27,7 +37,7 @@ type CoverDesignerProps = {
 const DEFAULT_TEMPLATES = [
   {
     name: "Classic Minimalist",
-    description: "Serif typography, clean warm ivory background and delicate framing",
+    description: "Szeryfowa typografia, ciepłe kremowe tło i delikatna ramka",
     build: (title: string, author: string): CoverDesignState => ({
       backgroundType: "color",
       backgroundColor: "#f7f3eb",
@@ -94,7 +104,7 @@ const DEFAULT_TEMPLATES = [
   },
   {
     name: "Modern Emerald",
-    description: "Deep dark green gradient with luminous gold & cream typography",
+    description: "Głęboki zielony gradient ze złotą i kremową typografią",
     build: (title: string, author: string): CoverDesignState => ({
       backgroundType: "gradient",
       backgroundColor: "#162822",
@@ -161,7 +171,7 @@ const DEFAULT_TEMPLATES = [
   },
   {
     name: "Midnight Indigo",
-    description: "Sleek dark theme with centered luxury serif title",
+    description: "Ciemny motyw z wyśrodkowanym szeryfowym tytułem",
     build: (title: string, author: string): CoverDesignState => ({
       backgroundType: "gradient",
       backgroundColor: "#141724",
@@ -211,7 +221,7 @@ const DEFAULT_TEMPLATES = [
   },
   {
     name: "Terracotta Earth",
-    description: "Warm earth tones with striking bold title and accent bar",
+    description: "Ciepłe ziemiste barwy z mocnym tytułem i akcentem",
     build: (title: string, author: string): CoverDesignState => ({
       backgroundType: "color",
       backgroundColor: "#b15636",
@@ -385,7 +395,9 @@ export function CoverDesigner({
       setDesign((prev) => ({
         ...prev,
         elements: prev.elements.map((el) =>
-          el.id === activeDrag.elementId ? { ...el, x: pendingDrag.x, y: pendingDrag.y } : el
+          el.id === activeDrag.elementId
+            ? { ...el, x: pendingDrag.x, y: pendingDrag.y, anchor: "top" }
+            : el
         ),
       }));
     }
@@ -480,7 +492,9 @@ export function CoverDesigner({
       startX: e.clientX,
       startY: e.clientY,
       elemStartX: elem.x,
-      elemStartY: elem.y,
+      // Measured rather than read from `elem.y`: a bottom-pinned element has
+      // no meaningful stored top edge.
+      elemStartY: ((elementRect.top - canvasRect.top) / canvasRect.height) * 100,
       elemWidth: elem.width,
       elemHeight: (elementRect.height / canvasRect.height) * 100,
     };
@@ -506,9 +520,50 @@ export function CoverDesigner({
     });
   }
 
+  /** Rendered height of an element as a percentage of the cover. */
+  function measureHeightPercent(elementId: string) {
+    const canvas = canvasRef.current;
+    const node = canvas?.querySelector<HTMLElement>(`[data-element-id="${elementId}"]`);
+    if (!canvas || !node) return 0;
+    return (node.getBoundingClientRect().height / canvas.getBoundingClientRect().height) * 100;
+  }
+
+  /** Rendered top edge of an element as a percentage of the cover. */
+  function measureTopPercent(elementId: string) {
+    const canvas = canvasRef.current;
+    const node = canvas?.querySelector<HTMLElement>(`[data-element-id="${elementId}"]`);
+    if (!canvas || !node) return 0;
+    const canvasRect = canvas.getBoundingClientRect();
+    return ((node.getBoundingClientRect().top - canvasRect.top) / canvasRect.height) * 100;
+  }
+
   function centerVertically() {
     if (!selectedElement) return;
-    updateSelected({ y: 45 });
+    // Used to set a fixed y of 45%, which only centred elements ~10% tall.
+    const height = measureHeightPercent(selectedElement.id);
+    updateSelected({ y: Math.round((50 - height / 2) * 10) / 10, anchor: "top" });
+  }
+
+  /** Puts the selected element beneath every other one, renumbering the stack. */
+  function sendToBack(extra: Partial<CoverElement> = {}) {
+    if (!selectedId) return;
+    setDesign((prev) => {
+      const others = prev.elements
+        .filter((el) => el.id !== selectedId)
+        .sort((a, b) => a.zIndex - b.zIndex);
+      const target = prev.elements.find((el) => el.id === selectedId);
+      if (!target) return prev;
+      const order = [target, ...others];
+      const zById = new Map(order.map((el, index) => [el.id, index + 1]));
+      return {
+        ...prev,
+        elements: prev.elements.map((el) => ({
+          ...el,
+          ...(el.id === selectedId ? extra : {}),
+          zIndex: zById.get(el.id) ?? el.zIndex,
+        })),
+      };
+    });
   }
 
   function alignLeft() {
@@ -551,9 +606,7 @@ export function CoverDesigner({
   }
 
   function sendBackward() {
-    if (!selectedElement) return;
-    const minZ = Math.min(...design.elements.map((e) => e.zIndex), 0);
-    updateSelected({ zIndex: Math.max(0, minZ - 1) });
+    sendToBack();
   }
 
   // Add new element. "shape" used to be part of this union but was never
@@ -696,14 +749,14 @@ export function CoverDesigner({
             href={`/books/${bookId}`}
             className="text-xs font-bold tracking-[0.16em] text-[#b15636] uppercase hover:opacity-80"
           >
-            ← Back to Manuscript
+            ← Wróć do rękopisu
           </Link>
           <span className="h-4 w-[1px] bg-[#1d241d]/15" />
-          <h1 className="font-serif text-xl font-bold tracking-tight text-[#1d241d]">{bookTitle} — Cover Studio</h1>
+          <h1 className="font-serif text-xl font-bold tracking-tight text-[#1d241d]">{bookTitle} — Studio okładki</h1>
         </div>
 
         <div className="flex items-center gap-3">
-          {savedSuccess && <span className="text-xs font-bold text-[#3e5934]">✓ Cover saved</span>}
+          {savedSuccess && <span className="text-xs font-bold text-[#3e5934]">✓ Zapisano okładkę</span>}
 
           <button
             type="button"
@@ -711,7 +764,7 @@ export function CoverDesigner({
             disabled={isSaving}
             className="rounded-full border border-[#1d241d]/20 bg-[#fdfaf3] px-4 py-2 text-xs font-bold text-[#1d241d] transition hover:bg-white"
           >
-            {isSaving ? "Saving…" : "Save Design"}
+            {isSaving ? "Zapisywanie…" : "Zapisz projekt"}
           </button>
 
           <button
@@ -726,14 +779,14 @@ export function CoverDesigner({
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                 </svg>
-                Exporting 300 DPI…
+                Eksportowanie…
               </>
             ) : (
               <>
                 <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                 </svg>
-                Export High-Res PNG
+                Eksportuj PNG
               </>
             )}
           </button>
@@ -746,14 +799,14 @@ export function CoverDesigner({
         <aside className="border-r border-[#1d241d]/15 bg-[#f6f1e8] p-5 overflow-y-auto max-h-[calc(100vh-4.5rem)]">
           {/* Add Elements */}
           <div>
-            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Add Elements</p>
+            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Dodaj element</p>
             <div className="mt-2.5 grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => addElement("text")}
                 className="flex items-center justify-center gap-1.5 rounded-xl border border-[#1d241d]/15 bg-[#fdfaf3] p-2.5 text-xs font-semibold text-[#1d241d] transition hover:border-[#b15636]"
               >
-                <span>+</span> Add Text
+                <span>+</span> Tekst
               </button>
               <label className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#1d241d]/15 bg-[#fdfaf3] p-2.5 text-xs font-semibold text-[#1d241d] transition hover:border-[#b15636]">
                 <input
@@ -762,7 +815,7 @@ export function CoverDesigner({
                   className="sr-only"
                   onChange={(e) => handleImageUpload(e, "element")}
                 />
-                <span>🖼 {uploadingImage ? "Uploading…" : "+ Image"}</span>
+                <span>🖼 {uploadingImage ? "Wysyłanie…" : "+ Obraz"}</span>
               </label>
             </div>
           </div>
@@ -770,21 +823,21 @@ export function CoverDesigner({
           {/* Layers List */}
           <div className="mt-6 border-t border-[#1d241d]/15 pt-5">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Cover Elements ({design.elements.length})</p>
+              <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Elementy ({design.elements.length})</p>
               {selectedId && (
                 <button
                   type="button"
                   onClick={() => setSelectedId(null)}
                   className="text-[0.65rem] font-bold text-[#b15636] hover:underline"
                 >
-                  Deselect
+                  Odznacz
                 </button>
               )}
             </div>
 
             <div className="mt-2.5 space-y-1.5">
               {design.elements.length === 0 ? (
-                <p className="text-xs italic text-[#66705f]">No elements on cover</p>
+                <p className="text-xs italic text-[#66705f]">Okładka nie ma elementów</p>
               ) : (
                 design.elements.map((el) => {
                   const isSelected = el.id === selectedId;
@@ -801,7 +854,7 @@ export function CoverDesigner({
                       <div className="flex items-center gap-2 min-w-0 flex-1">
                         <span>{el.type === "image" ? "🖼" : "🔤"}</span>
                         <span className="truncate">
-                          {el.content || (el.type === "image" ? "Image" : "Empty text")}
+                          {el.content || (el.type === "image" ? "Obraz" : "Pusty tekst")}
                         </span>
                       </div>
                       <button
@@ -810,7 +863,7 @@ export function CoverDesigner({
                           e.stopPropagation();
                           deleteElement(el.id);
                         }}
-                        title="Delete element"
+                        title="Usuń element"
                         className={`ml-2 rounded p-1 opacity-0 group-hover:opacity-100 transition ${
                           isSelected ? "hover:bg-white/20 text-white" : "hover:bg-red-100 text-red-600"
                         }`}
@@ -826,53 +879,118 @@ export function CoverDesigner({
 
           {/* Background Settings */}
           <div className="mt-6 border-t border-[#1d241d]/15 pt-5">
-            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Background</p>
+            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Tło okładki</p>
             <div className="mt-2.5 space-y-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setDesign((prev) => ({ ...prev, backgroundType: "color", backgroundColor: "#f7f3eb" }))}
-                  className="h-7 w-7 rounded-full border border-[#1d241d]/20 bg-[#f7f3eb]"
-                  title="Cream"
-                />
-                <button
-                  type="button"
-                  onClick={() => setDesign((prev) => ({ ...prev, backgroundType: "color", backgroundColor: "#ffffff" }))}
-                  className="h-7 w-7 rounded-full border border-[#1d241d]/20 bg-white"
-                  title="White"
-                />
-                <button
-                  type="button"
-                  onClick={() => setDesign((prev) => ({ ...prev, backgroundType: "color", backgroundColor: "#b15636" }))}
-                  className="h-7 w-7 rounded-full bg-[#b15636]"
-                  title="Terracotta"
-                />
-                <button
-                  type="button"
-                  onClick={() => setDesign((prev) => ({ ...prev, backgroundType: "color", backgroundColor: "#284c42" }))}
-                  className="h-7 w-7 rounded-full bg-[#284c42]"
-                  title="Forest"
-                />
-                <button
-                  type="button"
-                  onClick={() => setDesign((prev) => ({ ...prev, backgroundType: "color", backgroundColor: "#181b22" }))}
-                  className="h-7 w-7 rounded-full bg-[#181b22]"
-                  title="Charcoal"
-                />
-                <input
-                  type="color"
-                  value={design.backgroundColor}
-                  onChange={(e) =>
-                    setDesign((prev) => ({ ...prev, backgroundType: "color", backgroundColor: e.target.value }))
-                  }
-                  className="h-7 w-7 cursor-pointer rounded-full border-0"
-                  title="Custom Color"
-                />
-              </div>
+              <Segmented
+                value={design.backgroundType}
+                options={[
+                  { value: "color", label: "Kolor" },
+                  { value: "gradient", label: "Gradient" },
+                  { value: "image", label: "Obraz" },
+                ]}
+                onChange={(backgroundType) =>
+                  setDesign((prev) => ({
+                    ...prev,
+                    backgroundType,
+                    // Seed a sensible second stop the first time a gradient is chosen.
+                    backgroundColor2:
+                      backgroundType === "gradient"
+                        ? prev.backgroundColor2 ?? "#1d241d"
+                        : prev.backgroundColor2,
+                  }))
+                }
+              />
+
+              {design.backgroundType === "color" && (
+                <div className="flex items-center gap-2">
+                  {["#f7f3eb", "#ffffff", "#b15636", "#284c42", "#181b22"].map((swatch) => (
+                    <button
+                      key={swatch}
+                      type="button"
+                      onClick={() =>
+                        setDesign((prev) => ({ ...prev, backgroundColor: swatch }))
+                      }
+                      style={{ backgroundColor: swatch }}
+                      className={`h-7 w-7 rounded-full border ${
+                        design.backgroundColor === swatch
+                          ? "border-[#b15636] ring-2 ring-[#b15636]/40"
+                          : "border-[#1d241d]/20"
+                      }`}
+                      title={swatch}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={design.backgroundColor}
+                    onChange={(e) =>
+                      setDesign((prev) => ({ ...prev, backgroundColor: e.target.value }))
+                    }
+                    className="h-7 w-7 cursor-pointer rounded-full border-0"
+                    title="Własny kolor"
+                  />
+                </div>
+              )}
+
+              {design.backgroundType === "gradient" && (
+                <div className="space-y-2.5 rounded-xl bg-[#fdfaf3] p-3">
+                  <FillSwatch
+                    background={`linear-gradient(90deg, ${design.backgroundColor}, ${design.backgroundColor2 ?? "#1d241d"})`}
+                  />
+                  <ColorRow
+                    label="Kolor początkowy"
+                    color={design.backgroundColor}
+                    onColorChange={(backgroundColor) =>
+                      setDesign((prev) => ({ ...prev, backgroundColor }))
+                    }
+                  />
+                  <ColorRow
+                    label="Kolor końcowy"
+                    color={design.backgroundColor2 ?? "#1d241d"}
+                    onColorChange={(backgroundColor2) =>
+                      setDesign((prev) => ({ ...prev, backgroundColor2 }))
+                    }
+                  />
+                  <AnglePicker
+                    angle={design.backgroundAngle ?? 180}
+                    onChange={(backgroundAngle) =>
+                      setDesign((prev) => ({ ...prev, backgroundAngle }))
+                    }
+                  />
+                </div>
+              )}
+
+              {design.backgroundType === "image" && (
+                <div className="space-y-2 rounded-xl bg-[#fdfaf3] p-3">
+                  {design.backgroundImageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={design.backgroundImageUrl}
+                      alt=""
+                      className="h-20 w-full rounded-md object-cover"
+                    />
+                  )}
+                  <label className="flex cursor-pointer items-center justify-center rounded-lg border border-[#1d241d]/20 bg-white py-2 text-xs font-bold text-[#1d241d] hover:border-[#b15636]">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => handleImageUpload(e, "background")}
+                    />
+                    {uploadingImage
+                      ? "Wysyłanie…"
+                      : design.backgroundImageUrl
+                        ? "Zmień obraz tła"
+                        : "Wgraj obraz tła"}
+                  </label>
+                  <p className="text-[0.65rem] leading-4 text-[#66705f]">
+                    Obraz wypełnia całą okładkę i jest przycinany do jej proporcji.
+                  </p>
+                </div>
+              )}
 
               {/* Decorative Frame Toggle */}
               <label className="flex cursor-pointer items-center justify-between rounded-xl bg-[#fdfaf3] p-2.5 text-xs font-semibold text-[#1d241d]">
-                <span>Border Frame</span>
+                <span>Ramka</span>
                 <input
                   type="checkbox"
                   checked={design.hasBorder}
@@ -882,13 +1000,33 @@ export function CoverDesigner({
               </label>
 
               {design.hasBorder && (
-                <div className="flex items-center justify-between px-1 text-xs">
-                  <span className="text-[#66705f]">Border Color</span>
-                  <input
-                    type="color"
-                    value={design.borderColor}
-                    onChange={(e) => setDesign((prev) => ({ ...prev, borderColor: e.target.value }))}
-                    className="h-6 w-6 cursor-pointer rounded border-0"
+                <div className="space-y-2.5 px-1">
+                  <ColorRow
+                    label="Kolor ramki"
+                    color={design.borderColor}
+                    onColorChange={(borderColor) =>
+                      setDesign((prev) => ({ ...prev, borderColor }))
+                    }
+                  />
+                  <SliderRow
+                    label="Grubość"
+                    value={design.borderWidth || 2}
+                    min={1}
+                    max={12}
+                    format={(v) => `${v}px`}
+                    onChange={(borderWidth) =>
+                      setDesign((prev) => ({ ...prev, borderWidth }))
+                    }
+                  />
+                  <SliderRow
+                    label="Odstęp od krawędzi"
+                    value={design.borderMargin || 24}
+                    min={0}
+                    max={60}
+                    format={(v) => `${v}px`}
+                    onChange={(borderMargin) =>
+                      setDesign((prev) => ({ ...prev, borderMargin }))
+                    }
                   />
                 </div>
               )}
@@ -897,14 +1035,14 @@ export function CoverDesigner({
 
           {/* Cover Templates */}
           <div className="mt-6 border-t border-[#1d241d]/15 pt-5">
-            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Cover Templates</p>
+            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Szablony</p>
             <div className="mt-2.5 space-y-2">
               {DEFAULT_TEMPLATES.map((tmpl) => (
                 <button
                   key={tmpl.name}
                   type="button"
                   onClick={() => {
-                    if (confirm(`Load "${tmpl.name}" template? This will replace current cover elements.`)) {
+                    if (confirm(`Wczytać szablon "${tmpl.name}"? Zastąpi on obecne elementy okładki.`)) {
                       setDesign(tmpl.build(bookTitle, bookAuthor));
                       setSelectedId(null);
                     }
@@ -933,7 +1071,7 @@ export function CoverDesigner({
                 aspectRatio: `${coverAspect.widthMm} / ${coverAspect.heightMm}`,
                 ...coverBackgroundStyle(design),
               }}
-              className="relative w-full max-w-[420px] overflow-hidden rounded-xl shadow-2xl"
+              className="relative w-full max-w-[420px] overflow-hidden shadow-2xl"
             >
               {/* Snap Guide Lines */}
               {snapGuides.x.map((pos) => (
@@ -985,29 +1123,29 @@ export function CoverDesigner({
 
         {/* Right Sidebar: Element Properties Inspector */}
         <aside className="border-t border-[#1d241d]/15 bg-[#f6f1e8] p-5 lg:border-t-0 lg:border-l overflow-y-auto max-h-[calc(100vh-4.5rem)]">
-          <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Element Properties</p>
+          <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Właściwości elementu</p>
 
           {selectedElement ? (
             <div className="mt-4 space-y-4 text-xs">
               {/* Quick Alignment Actions */}
               <div className="rounded-xl border border-[#1d241d]/10 bg-[#fdfaf3] p-3">
-                <p className="font-bold text-[#1d241d] mb-2">🎯 Alignment & Center</p>
+                <p className="font-bold text-[#1d241d] mb-2">Wyrównanie</p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={centerHorizontally}
-                    title="Center element horizontally on cover (X = center)"
+                    title="Wyśrodkuj w poziomie"
                     className="flex items-center justify-center gap-1 rounded-lg bg-[#284c42] py-2 px-2 font-bold text-[#f8f1dd] hover:bg-[#1d241d] transition"
                   >
-                    <span>↔ Center X</span>
+                    <span>↔ Środek poziomo</span>
                   </button>
                   <button
                     type="button"
                     onClick={centerVertically}
-                    title="Center element vertically on cover (Y = center)"
+                    title="Wyśrodkuj w pionie"
                     className="flex items-center justify-center gap-1 rounded-lg bg-[#284c42] py-2 px-2 font-bold text-[#f8f1dd] hover:bg-[#1d241d] transition"
                   >
-                    <span>↕ Center Y</span>
+                    <span>↕ Środek pionowo</span>
                   </button>
                 </div>
                 <div className="grid grid-cols-2 gap-2 mt-2">
@@ -1016,91 +1154,86 @@ export function CoverDesigner({
                     onClick={alignLeft}
                     className="rounded-lg border border-[#1d241d]/15 bg-white py-1.5 font-medium text-[#52604e] hover:bg-[#e9e1d3]"
                   >
-                    ← Align Left
+                    ← Do lewej
                   </button>
                   <button
                     type="button"
                     onClick={alignRight}
                     className="rounded-lg border border-[#1d241d]/15 bg-white py-1.5 font-medium text-[#52604e] hover:bg-[#e9e1d3]"
                   >
-                    Align Right →
+                    Do prawej →
                   </button>
                 </div>
               </div>
 
-              {/* Text content */}
               {selectedElement.type === "text" && (
-                <div>
-                  <label className="font-semibold text-[#1d241d]">Text Content</label>
+                <InspectorSection title="Tekst">
                   <textarea
                     value={selectedElement.content || ""}
                     onChange={(e) => updateSelected({ content: e.target.value })}
-                    rows={2}
-                    className="mt-1 w-full rounded-xl border border-[#1d241d]/20 bg-[#fdfaf3] p-2.5 text-xs outline-none focus:border-[#b15636]"
+                    rows={3}
+                    className="w-full rounded-xl border border-[#1d241d]/20 bg-[#fdfaf3] p-2.5 text-xs outline-none focus:border-[#b15636]"
                   />
-                </div>
-              )}
+                  <p className="-mt-1.5 text-[0.65rem] text-[#66705f]">
+                    Enter łamie linię dokładnie w tym miejscu.
+                  </p>
 
-              {/* Font Family */}
-              {selectedElement.type === "text" && (
-                <div>
-                  <label className="font-semibold text-[#1d241d]">Typography Font</label>
-                  <select
-                    value={selectedElement.fontFamily || "serif"}
-                    onChange={(e) =>
-                      updateSelected({
-                        fontFamily: e.target.value as CoverElement["fontFamily"],
-                      })
-                    }
-                    className="mt-1 w-full rounded-xl border border-[#1d241d]/20 bg-[#fdfaf3] p-2 text-xs outline-none focus:border-[#b15636]"
-                  >
-                    <option value="serif">Serif (Georgia / Classic)</option>
-                    <option value="sans">Sans-serif (Modern Clean)</option>
-                    <option value="mono">Monospace (Technical / Minimal)</option>
-                  </select>
-                </div>
-              )}
+                  <label className="block text-[0.7rem] font-semibold text-[#1d241d]">
+                    Krój
+                    <select
+                      value={selectedElement.fontFamily || "serif"}
+                      onChange={(e) =>
+                        updateSelected({
+                          fontFamily: e.target.value as CoverElement["fontFamily"],
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-[#1d241d]/20 bg-[#fdfaf3] p-2 text-xs outline-none focus:border-[#b15636]"
+                    >
+                      <option value="serif">Szeryfowy (Georgia)</option>
+                      <option value="sans">Bezszeryfowy (Inter)</option>
+                      <option value="mono">Maszynowy</option>
+                    </select>
+                  </label>
 
-              {/* Size & Width */}
-              <div className="grid grid-cols-2 gap-2">
-                {selectedElement.type === "text" && (
-                  <div>
-                    <label className="font-semibold text-[#1d241d]">Font Size ({selectedElement.fontSize || 20}px)</label>
-                    <input
-                      type="range"
-                      min={10}
-                      max={72}
-                      value={selectedElement.fontSize || 20}
-                      onChange={(e) => updateSelected({ fontSize: Number(e.target.value) })}
-                      className="mt-2 w-full accent-[#b15636]"
-                    />
-                  </div>
-                )}
-                <div>
-                  <label className="font-semibold text-[#1d241d]">Width ({Math.round(selectedElement.width)}%)</label>
-                  <input
-                    type="range"
-                    min={10}
-                    max={100}
-                    value={selectedElement.width}
-                    onChange={(e) => updateSelected({ width: Number(e.target.value) })}
-                    className="mt-2 w-full accent-[#b15636]"
+                  <SliderRow
+                    label="Rozmiar"
+                    value={selectedElement.fontSize || 20}
+                    min={8}
+                    max={96}
+                    format={(v) => `${v}px`}
+                    onChange={(fontSize) => updateSelected({ fontSize })}
                   />
-                </div>
-              </div>
+                  <SliderRow
+                    label="Interlinia"
+                    value={selectedElement.lineHeight ?? 1.25}
+                    min={0.8}
+                    max={2}
+                    step={0.05}
+                    format={(v) => v.toFixed(2)}
+                    onChange={(lineHeight) => updateSelected({ lineHeight })}
+                  />
+                  <SliderRow
+                    label="Rozstrzelenie liter"
+                    value={selectedElement.letterSpacing ?? 0}
+                    min={-3}
+                    max={16}
+                    step={0.5}
+                    format={(v) => `${v}px`}
+                    onChange={(letterSpacing) => updateSelected({ letterSpacing })}
+                  />
 
-              {/* Text Styling toggles */}
-              {selectedElement.type === "text" && (
-                <div>
-                  <label className="font-semibold text-[#1d241d]">Style & Alignment</label>
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() =>
-                        updateSelected({ fontWeight: selectedElement.fontWeight === "bold" ? "normal" : "bold" })
+                        updateSelected({
+                          fontWeight: selectedElement.fontWeight === "bold" ? "normal" : "bold",
+                        })
                       }
                       className={`rounded-lg px-2.5 py-1.5 font-bold ${
-                        selectedElement.fontWeight === "bold" ? "bg-[#1d241d] text-white" : "bg-[#fdfaf3] border border-[#1d241d]/15"
+                        selectedElement.fontWeight === "bold"
+                          ? "bg-[#1d241d] text-white"
+                          : "border border-[#1d241d]/15 bg-[#fdfaf3]"
                       }`}
                     >
                       B
@@ -1108,10 +1241,14 @@ export function CoverDesigner({
                     <button
                       type="button"
                       onClick={() =>
-                        updateSelected({ fontStyle: selectedElement.fontStyle === "italic" ? "normal" : "italic" })
+                        updateSelected({
+                          fontStyle: selectedElement.fontStyle === "italic" ? "normal" : "italic",
+                        })
                       }
                       className={`rounded-lg px-2.5 py-1.5 italic ${
-                        selectedElement.fontStyle === "italic" ? "bg-[#1d241d] text-white" : "bg-[#fdfaf3] border border-[#1d241d]/15"
+                        selectedElement.fontStyle === "italic"
+                          ? "bg-[#1d241d] text-white"
+                          : "border border-[#1d241d]/15 bg-[#fdfaf3]"
                       }`}
                     >
                       I
@@ -1120,92 +1257,232 @@ export function CoverDesigner({
                       type="button"
                       onClick={() =>
                         updateSelected({
-                          textTransform: selectedElement.textTransform === "uppercase" ? "none" : "uppercase",
+                          textTransform:
+                            selectedElement.textTransform === "uppercase" ? "none" : "uppercase",
                         })
                       }
-                      className={`rounded-lg px-2.5 py-1.5 uppercase ${
-                        selectedElement.textTransform === "uppercase" ? "bg-[#1d241d] text-white" : "bg-[#fdfaf3] border border-[#1d241d]/15"
+                      className={`rounded-lg px-2.5 py-1.5 ${
+                        selectedElement.textTransform === "uppercase"
+                          ? "bg-[#1d241d] text-white"
+                          : "border border-[#1d241d]/15 bg-[#fdfaf3]"
                       }`}
                     >
                       AA
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => updateSelected({ textAlign: "left" })}
-                      className={`rounded-lg px-2.5 py-1.5 ${
-                        selectedElement.textAlign === "left" ? "bg-[#1d241d] text-white" : "bg-[#fdfaf3] border border-[#1d241d]/15"
-                      }`}
-                    >
-                      Left
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateSelected({ textAlign: "center" })}
-                      className={`rounded-lg px-2.5 py-1.5 ${
-                        selectedElement.textAlign === "center" ? "bg-[#1d241d] text-white" : "bg-[#fdfaf3] border border-[#1d241d]/15"
-                      }`}
-                    >
-                      Center
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateSelected({ textAlign: "right" })}
-                      className={`rounded-lg px-2.5 py-1.5 ${
-                        selectedElement.textAlign === "right" ? "bg-[#1d241d] text-white" : "bg-[#fdfaf3] border border-[#1d241d]/15"
-                      }`}
-                    >
-                      Right
-                    </button>
                   </div>
-                </div>
+
+                  <Segmented
+                    value={selectedElement.textAlign ?? "center"}
+                    options={[
+                      { value: "left", label: "Do lewej" },
+                      { value: "center", label: "Środek" },
+                      { value: "right", label: "Do prawej" },
+                    ]}
+                    onChange={(textAlign) => updateSelected({ textAlign })}
+                  />
+
+                  <ColorRow
+                    label="Kolor tekstu"
+                    color={selectedElement.color || "#1d241d"}
+                    onColorChange={(color) => updateSelected({ color })}
+                  />
+                  <SliderRow
+                    label="Cień tekstu"
+                    value={Math.round((selectedElement.textShadow ?? 0) * 100)}
+                    min={0}
+                    max={100}
+                    format={(v) => (v === 0 ? "brak" : `${v}%`)}
+                    onChange={(v) => updateSelected({ textShadow: v / 100 })}
+                  />
+                </InspectorSection>
               )}
 
-              {/* Text Color & Background Pill */}
               {selectedElement.type === "text" && (
-                <div className="space-y-2 border-t border-[#1d241d]/10 pt-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#1d241d]">Text Color</span>
-                    <input
-                      type="color"
-                      value={selectedElement.color || "#1d241d"}
-                      onChange={(e) => updateSelected({ color: e.target.value })}
-                      className="h-7 w-7 cursor-pointer rounded border-0"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#1d241d]">Background Pill</span>
-                    <div className="flex items-center gap-2">
-                      {selectedElement.backgroundColor && (
-                        <button
-                          type="button"
-                          onClick={() => updateSelected({ backgroundColor: undefined })}
-                          className="text-[0.65rem] text-red-600 hover:underline"
-                        >
-                          Remove
-                        </button>
-                      )}
-                      <input
-                        type="color"
-                        value={selectedElement.backgroundColor || "#f7f3eb"}
-                        onChange={(e) => updateSelected({ backgroundColor: e.target.value, borderRadius: 8 })}
-                        className="h-7 w-7 cursor-pointer rounded border-0"
+                <InspectorSection title="Tło tekstu">
+                  <Segmented
+                    value={
+                      !selectedElement.backgroundColor
+                        ? "none"
+                        : selectedElement.backgroundColor2
+                          ? "gradient"
+                          : "solid"
+                    }
+                    options={[
+                      { value: "none", label: "Brak" },
+                      { value: "solid", label: "Kolor" },
+                      { value: "gradient", label: "Gradient" },
+                    ]}
+                    onChange={(mode) => {
+                      if (mode === "none") {
+                        updateSelected({
+                          backgroundColor: undefined,
+                          backgroundColor2: undefined,
+                        });
+                      } else if (mode === "solid") {
+                        updateSelected({
+                          backgroundColor: selectedElement.backgroundColor ?? "#0a0a14",
+                          backgroundColor2: undefined,
+                          backgroundOpacity: selectedElement.backgroundOpacity ?? 1,
+                        });
+                      } else {
+                        // A fade from transparent into the colour: the usual way
+                        // to lay text over artwork without a hard edge.
+                        const base = selectedElement.backgroundColor ?? "#0a0a14";
+                        updateSelected({
+                          backgroundColor: base,
+                          backgroundColor2: base,
+                          backgroundOpacity: 0,
+                          backgroundOpacity2: 0.9,
+                          backgroundAngle: selectedElement.backgroundAngle ?? 180,
+                        });
+                      }
+                    }}
+                  />
+
+                  {selectedElement.backgroundColor && (
+                    <div className="space-y-2.5 rounded-xl bg-[#fdfaf3] p-3">
+                      <FillSwatch background={elementBackground(selectedElement) ?? "transparent"} />
+
+                      <ColorRow
+                        label={selectedElement.backgroundColor2 ? "Kolor początkowy" : "Kolor"}
+                        color={selectedElement.backgroundColor}
+                        opacity={selectedElement.backgroundOpacity ?? 1}
+                        onColorChange={(backgroundColor) => updateSelected({ backgroundColor })}
+                        onOpacityChange={(backgroundOpacity) => updateSelected({ backgroundOpacity })}
                       />
+
+                      {selectedElement.backgroundColor2 && (
+                        <>
+                          <ColorRow
+                            label="Kolor końcowy"
+                            color={selectedElement.backgroundColor2}
+                            opacity={selectedElement.backgroundOpacity2 ?? 1}
+                            onColorChange={(backgroundColor2) => updateSelected({ backgroundColor2 })}
+                            onOpacityChange={(backgroundOpacity2) =>
+                              updateSelected({ backgroundOpacity2 })
+                            }
+                          />
+                          <AnglePicker
+                            angle={selectedElement.backgroundAngle ?? 180}
+                            onChange={(backgroundAngle) => updateSelected({ backgroundAngle })}
+                          />
+                        </>
+                      )}
                     </div>
-                  </div>
-                </div>
+                  )}
+
+                  {selectedElement.backgroundColor && (
+                    <>
+                      <SliderRow
+                        label="Zaokrąglenie rogów"
+                        value={selectedElement.borderRadius ?? 0}
+                        min={0}
+                        max={40}
+                        format={(v) => (v === 0 ? "ostre" : `${v}px`)}
+                        onChange={(borderRadius) => updateSelected({ borderRadius })}
+                      />
+                      <SliderRow
+                        label="Odstęp — góra"
+                        value={selectedElement.paddingTop ?? DEFAULT_PADDING.top}
+                        min={0}
+                        max={160}
+                        format={(v) => `${v}px`}
+                        onChange={(paddingTop) => updateSelected({ paddingTop })}
+                      />
+                      <SliderRow
+                        label="Odstęp — dół"
+                        value={selectedElement.paddingBottom ?? DEFAULT_PADDING.bottom}
+                        min={0}
+                        max={80}
+                        format={(v) => `${v}px`}
+                        onChange={(paddingBottom) => updateSelected({ paddingBottom })}
+                      />
+                      <SliderRow
+                        label="Odstęp — boki"
+                        value={selectedElement.paddingX ?? DEFAULT_PADDING.x}
+                        min={0}
+                        max={60}
+                        format={(v) => `${v}px`}
+                        onChange={(paddingX) => updateSelected({ paddingX })}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSelected({
+                            x: 0,
+                            width: 100,
+                            borderRadius: 0,
+                            paddingX: selectedElement.paddingX ?? 24,
+                          })
+                        }
+                        className="w-full rounded-lg border border-[#1d241d]/15 bg-white py-1.5 text-[0.7rem] font-semibold text-[#52604e] hover:border-[#b15636] hover:text-[#1d241d]"
+                      >
+                        Rozciągnij na całą szerokość
+                      </button>
+                    </>
+                  )}
+                </InspectorSection>
               )}
 
-              {/* Image specific settings */}
               {selectedElement.type === "image" && (
-                <div className="space-y-3 border-t border-[#1d241d]/10 pt-3">
-                  <p className="font-semibold text-[#1d241d]">Image Settings</p>
-                  <label className="flex cursor-pointer items-center justify-center rounded-xl border border-[#1d241d]/20 bg-[#fdfaf3] py-2 font-bold text-[#1d241d] hover:border-[#b15636]">
+                <InspectorSection title="Obraz">
+                  <Segmented
+                    value={selectedElement.fit ?? "natural"}
+                    options={[
+                      { value: "natural", label: "Proporcje" },
+                      { value: "cover", label: "Wypełnij" },
+                    ]}
+                    onChange={(fit) =>
+                      updateSelected({
+                        fit,
+                        height:
+                          fit === "cover"
+                            ? selectedElement.height ?? Math.max(10, 100 - selectedElement.y)
+                            : selectedElement.height,
+                      })
+                    }
+                  />
+
+                  {selectedElement.fit === "cover" && (
+                    <SliderRow
+                      label="Wysokość"
+                      value={Math.round(selectedElement.height ?? 100 - selectedElement.y)}
+                      min={5}
+                      max={100}
+                      format={(v) => `${v}%`}
+                      onChange={(height) => updateSelected({ height })}
+                    />
+                  )}
+
+                  <button
+                    type="button"
+                    // A full-bleed image is a backdrop: send it under the text,
+                    // otherwise it covers every element added before it.
+                    onClick={() =>
+                      sendToBack({ x: 0, y: 0, width: 100, height: 100, fit: "cover", anchor: "top" })
+                    }
+                    className="w-full rounded-lg bg-[#284c42] py-2 text-[0.7rem] font-bold text-[#f8f1dd] hover:bg-[#1d241d]"
+                  >
+                    Wypełnij całą okładkę
+                  </button>
+
+                  <SliderRow
+                    label="Zaokrąglenie rogów"
+                    value={selectedElement.borderRadius ?? 0}
+                    min={0}
+                    max={40}
+                    format={(v) => (v === 0 ? "ostre" : `${v}px`)}
+                    onChange={(borderRadius) => updateSelected({ borderRadius })}
+                  />
+
+                  <label className="flex cursor-pointer items-center justify-center rounded-lg border border-[#1d241d]/20 bg-[#fdfaf3] py-2 text-[0.7rem] font-bold text-[#1d241d] hover:border-[#b15636]">
                     <input
                       type="file"
                       accept="image/*"
                       className="sr-only"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
+                        e.target.value = "";
                         if (!file) return;
                         const formData = new FormData();
                         formData.append("bookId", bookId);
@@ -1217,28 +1494,85 @@ export function CoverDesigner({
                         }
                       }}
                     />
-                    <span>🔄 Replace Image</span>
+                    <span>Zmień obraz</span>
                   </label>
-                </div>
+                </InspectorSection>
               )}
+
+              <InspectorSection title="Element">
+                <div className="space-y-1.5">
+                  <p className="text-[0.7rem] font-semibold text-[#1d241d]">Pozycja w pionie</p>
+                  <Segmented
+                    value={selectedElement.anchor ?? "top"}
+                    options={[
+                      { value: "top", label: "Swobodna" },
+                      { value: "bottom", label: "Przy dolnej krawędzi" },
+                    ]}
+                    onChange={(anchor) => {
+                      if (anchor === "top") {
+                        // Keep it where it currently sits instead of jumping
+                        // back to a stale stored top edge.
+                        updateSelected({
+                          anchor,
+                          y: Math.round(measureTopPercent(selectedElement.id) * 10) / 10,
+                        });
+                      } else {
+                        updateSelected({ anchor });
+                      }
+                    }}
+                  />
+                  {selectedElement.anchor === "bottom" && (
+                    <SliderRow
+                      label="Odstęp od dolnej krawędzi"
+                      value={selectedElement.anchorOffset ?? 0}
+                      min={0}
+                      max={200}
+                      format={(v) => `${v}px`}
+                      onChange={(anchorOffset) => updateSelected({ anchorOffset })}
+                    />
+                  )}
+                  {selectedElement.anchor === "bottom" && (
+                    <p className="text-[0.65rem] leading-4 text-[#66705f]">
+                      Element trzyma się dołu okładki niezależnie od wysokości — przeciągnięcie
+                      go odpina.
+                    </p>
+                  )}
+                </div>
+                <SliderRow
+                  label="Szerokość"
+                  value={Math.round(selectedElement.width)}
+                  min={10}
+                  max={100}
+                  format={(v) => `${v}%`}
+                  onChange={(width) => updateSelected({ width })}
+                />
+                <SliderRow
+                  label="Krycie"
+                  value={Math.round((selectedElement.opacity ?? 1) * 100)}
+                  min={5}
+                  max={100}
+                  format={(v) => `${v}%`}
+                  onChange={(v) => updateSelected({ opacity: v / 100 })}
+                />
+              </InspectorSection>
 
               {/* Layer Controls & Duplication */}
               <div className="border-t border-[#1d241d]/10 pt-3 space-y-2">
-                <p className="font-semibold text-[#1d241d]">Layer & Ordering</p>
+                <p className="font-semibold text-[#1d241d]">Warstwy</p>
                 <div className="grid grid-cols-3 gap-1.5">
                   <button
                     type="button"
                     onClick={bringForward}
                     className="rounded-lg border border-[#1d241d]/15 bg-white py-1.5 text-center font-medium text-[#52604e] hover:bg-[#e9e1d3]"
                   >
-                    ⬆ Top
+                    ⬆ Na wierzch
                   </button>
                   <button
                     type="button"
                     onClick={sendBackward}
                     className="rounded-lg border border-[#1d241d]/15 bg-white py-1.5 text-center font-medium text-[#52604e] hover:bg-[#e9e1d3]"
                   >
-                    ⬇ Bottom
+                    ⬇ Na spód
                   </button>
                   <button
                     type="button"
@@ -1257,14 +1591,14 @@ export function CoverDesigner({
                   onClick={() => deleteElement(selectedElement.id)}
                   className="w-full rounded-xl border border-red-200 bg-red-50 py-2.5 font-bold text-red-700 transition hover:bg-red-100"
                 >
-                  Delete Element
+                  Usuń element
                 </button>
               </div>
             </div>
           ) : (
             <div className="mt-10 text-center text-[#66705f]">
-              <p className="font-serif text-lg">No element selected</p>
-              <p className="mt-1">Click on any text or image on the canvas or pick one from the &quot;Cover Elements&quot; list on the left to edit its properties.</p>
+              <p className="font-serif text-lg">Nic nie zaznaczono</p>
+              <p className="mt-1">Kliknij tekst lub obraz na okładce albo wybierz go z listy „Elementy” po lewej, żeby edytować jego właściwości.</p>
             </div>
           )}
         </aside>

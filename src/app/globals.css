@@ -242,4 +242,176 @@ button {
     background: #e9e1d3;
     font-weight: 700;
   }
+
+  /* ---- Shared page flow: print, editor and preview all use these. ---- */
+
+  .chapter-opening {
+    margin-bottom: 1.4em;
+    break-after: avoid;
+  }
+
+  /*
+   * No top margin: after a page break the browser may or may not keep it,
+   * depending on context, which would make the measured and printed first
+   * page differ.
+   */
+  .chapter-opening h2 {
+    margin: 0;
+  }
+
+  .chapter-eyebrow {
+    margin: 0 0 0.45em !important;
+    font-size: 0.72em;
+    font-weight: 700;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    opacity: 0.62;
+  }
+
+  .chapter-subtitle {
+    margin: 0.45em 0 0 !important;
+    font-size: 1.05em;
+    font-style: italic;
+    line-height: 1.45;
+    opacity: 0.76;
+  }
+
+  /* Book Part divider page ("Część I", "Część II", ...). */
+  .part-opening {
+    padding-top: 38%;
+    padding-bottom: 1.6em;
+    text-align: center;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .part-opening--with-body {
+    padding-top: 18%;
+    padding-bottom: 1.4em;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .part-eyebrow {
+    margin: 0 0 0.75em !important;
+    font-size: 0.8em;
+    font-weight: 700;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    opacity: 0.68;
+  }
+
+  .part-title {
+    margin: 0 !important;
+    font-size: 2.15em !important;
+    line-height: 1.18 !important;
+    letter-spacing: -0.02em;
+  }
+
+  .part-subtitle {
+    margin: 0.8em auto 0 !important;
+    max-width: 82%;
+    font-size: 1.05em;
+    font-style: italic;
+    line-height: 1.5;
+    opacity: 0.78;
+  }
+
+  .part-ornament {
+    width: 3.6em;
+    height: 1px;
+    margin: 1.6em auto 0;
+    background: currentColor;
+    opacity: 0.35;
+  }
+
+  .part-body {
+    margin-top: 0.6em;
+  }
+
+  /* Generated contents list. */
+  .toc-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .toc-entry {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5em;
+    margin-bottom: 0.6em;
+    padding-left: 0;
+    break-inside: avoid;
+  }
+
+  .toc-entry--part {
+    margin-top: 1.25em;
+    margin-bottom: 0.45em;
+    letter-spacing: 0.02em;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .toc-list > .toc-entry--part:first-child {
+    margin-top: 0;
+  }
+
+  .toc-entry--indented {
+    padding-left: 1.25em;
+  }
+
+  .toc-leader {
+    flex: 1;
+    border-bottom: 1px dotted currentColor;
+    opacity: 0.45;
+    transform: translateY(-0.2em);
+  }
+
+  .toc-page-number {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /*
+   * Hand-written contents: the first heading is the page title, every later
+   * one a part heading. At full h1 size the part headings dominated the page.
+   */
+  .toc-flow .toc-segment h1 {
+    font-size: 1.3em;
+    margin: 1.5em 0 0.15em;
+    letter-spacing: 0.01em;
+  }
+
+  .toc-flow .toc-segment:first-child > h1:first-child {
+    font-size: 1.9em;
+    margin: 0 0 0.8em;
+  }
+
+  .toc-flow .toc-segment h1 + p {
+    margin-top: 0;
+    opacity: 0.8;
+  }
+
+  .toc-flow .toc-segment p {
+    margin: 0.85em 0 0.2em;
+  }
+
+  /* Keep a chapter line together with its bullet points. */
+  .toc-flow .toc-segment p:has(+ ul) {
+    break-after: avoid;
+  }
+
+  .toc-flow .toc-segment ul {
+    margin: 0 0 0.3em;
+    font-size: 0.94em;
+  }
+
+  .toc-flow .toc-segment li {
+    margin: 0.1em 0;
+    break-inside: avoid;
+  }
+
+  .toc-flow .toc-segment hr {
+    margin: 1.2em auto;
+  }
 }

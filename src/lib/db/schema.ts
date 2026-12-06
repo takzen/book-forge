@@ -20,6 +20,7 @@ export const chapters = sqliteTable("chapters", {
     .references(() => books.id, { onDelete: "cascade" }),
   parentId: text("parent_id"),
   title: text("title").notNull(),
+  subtitle: text("subtitle").notNull().default(""),
   content: text("content").notNull().default(""),
   type: text("type").notNull().default("chapter"),
   sortOrder: integer("sort_order").notNull().default(0),

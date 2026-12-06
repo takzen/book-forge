@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
   createChapterAction,
+  createPartAction,
   createTocChapterAction,
   deleteChapterAction,
   reorderChaptersAction,
@@ -13,12 +14,12 @@ import {
   deleteBookFromWorkspaceAction,
   duplicateBookFromWorkspaceAction,
 } from "@/app/books/[bookId]/actions";
-import { isTocChapter } from "@/lib/chapters";
-import { countWords } from "@/lib/pagination";
+import { annotateManuscript, countWords, stripPartPrefix } from "@/lib/chapters";
 
 type ChapterItem = {
   id: string;
   title: string;
+  subtitle?: string;
   content: string;
   type?: string;
   sortOrder: number;
@@ -78,6 +79,12 @@ export function BookSidebar({
   const [bookAuthorVal, setBookAuthorVal] = useState(bookAuthor);
   const [bookFormatVal, setBookFormatVal] = useState(bookFormat);
   const [deletingChapterId, setDeletingChapterId] = useState<string | null>(null);
+  const [collapsedParts, setCollapsedParts] = useState<Record<string, boolean>>({});
+  const [isAddingPart, setIsAddingPart] = useState(false);
+  const [newPartTitle, setNewPartTitle] = useState("");
+  const [newPartSubtitle, setNewPartSubtitle] = useState("");
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   /**
    * Optimistic ordering applied on top of the server's list. Storing a full
@@ -89,6 +96,69 @@ export function BookSidebar({
   const [optimisticOrder, setOptimisticOrder] = useState<string[] | null>(null);
 
   const chapters = applyOptimisticOrder(initialChapters, optimisticOrder);
+  const annotated = annotateManuscript(chapters);
+
+  const partCount = annotated.filter(
+    (entry) => entry.kind === "part" && !entry.isUnnumbered
+  ).length;
+  const chapterCount = annotated.filter(
+    (entry) => entry.kind === "chapter" && !entry.isUnnumbered
+  ).length;
+  const nonTocEntries = annotated.filter((entry) => entry.kind !== "toc");
+  const activeEntry = annotated.find((entry) => entry.item.id === activeChapterId);
+  const defaultPartPosition =
+    activeEntry && activeEntry.kind !== "toc"
+      ? `before:${activeEntry.item.id}`
+      : nonTocEntries[0]
+        ? `before:${nonTocEntries[0].item.id}`
+        : "end";
+
+  const chaptersPerPart = new Map<string, number>();
+  for (const entry of annotated) {
+    if ((entry.kind === "chapter" || entry.kind === "section") && entry.parentPartId) {
+      chaptersPerPart.set(
+        entry.parentPartId,
+        (chaptersPerPart.get(entry.parentPartId) ?? 0) + 1
+      );
+    }
+  }
+
+  function togglePartCollapse(partId: string) {
+    setCollapsedParts((prev) => ({ ...prev, [partId]: !prev[partId] }));
+  }
+
+  function commitReorder(orderedIds: string[]) {
+    setOptimisticOrder(orderedIds);
+    startTransition(async () => {
+      await reorderChaptersAction(bookId, orderedIds);
+      router.refresh();
+      setOptimisticOrder(null);
+    });
+  }
+
+  function handleDropOnItem(targetId: string) {
+    if (!draggedId || draggedId === targetId) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+
+    const fromIndex = chapters.findIndex((ch) => ch.id === draggedId);
+    const toIndex = chapters.findIndex((ch) => ch.id === targetId);
+    if (fromIndex === -1 || toIndex === -1) {
+      setDraggedId(null);
+      setDragOverId(null);
+      return;
+    }
+
+    const updated = [...chapters];
+    const [moved] = updated.splice(fromIndex, 1);
+    updated.splice(toIndex, 0, moved);
+
+    setDraggedId(null);
+    setDragOverId(null);
+    commitReorder(updated.map((ch) => ch.id));
+  }
 
   const totalWords = chapters.reduce((sum, ch) => sum + countWords(ch.content), 0);
 
@@ -100,20 +170,14 @@ export function BookSidebar({
     const [moved] = updated.splice(index, 1);
     updated.splice(targetIndex, 0, moved);
 
-    const orderedIds = updated.map((ch) => ch.id);
-    setOptimisticOrder(orderedIds);
-
-    startTransition(async () => {
-      await reorderChaptersAction(bookId, orderedIds);
-      // Re-render the server components so the editor's page numbers and the
-      // generated contents list pick up the new order too.
-      router.refresh();
-      setOptimisticOrder(null);
-    });
+    commitReorder(updated.map((ch) => ch.id));
   }
 
-  async function handleDeleteChapter(chapterId: string) {
-    if (!confirm("Are you sure you want to delete this chapter? This cannot be undone.")) {
+  async function handleDeleteChapter(chapterId: string, isPart = false) {
+    const message = isPart
+      ? "Usunąć tę stronę części? Rozdziały pod nią zostaną zachowane."
+      : "Czy na pewno chcesz usunąć ten element? Tej operacji nie można cofnąć.";
+    if (!confirm(message)) {
       return;
     }
     setDeletingChapterId(chapterId);
@@ -420,115 +484,420 @@ export function BookSidebar({
 
       {/* Chapters header */}
       <div className="mt-8 flex items-center justify-between">
-        <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Manuscript</p>
+        <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Struktura książki</p>
         <span className="rounded-full bg-[#e5d2bd] px-2 py-0.5 text-[0.68rem] font-bold text-[#1d241d]">
-          {chapters.length} {chapters.length === 1 ? "chapter" : "chapters"}
+          {partCount > 0
+            ? `${partCount} cz. · ${chapterCount} rozdz.`
+            : `${chapterCount} ${chapterCount === 1 ? "rozdział" : "rozdz."}`}
         </span>
       </div>
 
-      {/* Chapters list */}
-      <nav className="mt-3 flex-1 space-y-1 overflow-y-auto">
-        {chapters.map((chapter, index) => {
+      {/* Chapters & Parts tree (drag & drop enabled) */}
+      <nav className="mt-3 flex-1 space-y-1 overflow-y-auto pr-0.5">
+        {annotated.map((entry, index) => {
+          const chapter = entry.item;
           const isActive = chapter.id === activeChapterId;
-          const isToc = isTocChapter(chapter);
+          const isToc = entry.kind === "toc";
+          const isPart = entry.kind === "part";
+          const isInsidePart =
+            (entry.kind === "chapter" || entry.kind === "section") &&
+            entry.parentPartId !== null;
+          const isDragging = draggedId === chapter.id;
+          const isDragTarget = dragOverId === chapter.id && draggedId !== chapter.id;
+
+          if (isInsidePart && entry.parentPartId && collapsedParts[entry.parentPartId]) {
+            return null;
+          }
+
+          const dragHandlers = {
+            draggable: true,
+            onDragStart: (e: React.DragEvent) => {
+              setDraggedId(chapter.id);
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", chapter.id);
+            },
+            onDragOver: (e: React.DragEvent) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              if (dragOverId !== chapter.id) {
+                setDragOverId(chapter.id);
+              }
+            },
+            onDrop: (e: React.DragEvent) => {
+              e.preventDefault();
+              handleDropOnItem(chapter.id);
+            },
+            onDragEnd: () => {
+              setDraggedId(null);
+              setDragOverId(null);
+            },
+          };
+
+          if (isPart) {
+            const isCollapsed = Boolean(collapsedParts[chapter.id]);
+            const childCount = chaptersPerPart.get(chapter.id) ?? 0;
+            const cleanPartTitle = stripPartPrefix(chapter.title) || chapter.title || "Nowa część";
+
+            return (
+              <div
+                key={chapter.id}
+                {...dragHandlers}
+                className={`group relative mt-2.5 first:mt-0 flex items-center justify-between rounded-xl border px-2.5 py-2 text-sm transition ${
+                  isDragging ? "opacity-40" : ""
+                } ${isDragTarget ? "ring-2 ring-[#b15636] ring-offset-1" : ""} ${
+                  isActive
+                    ? "border-[#b15636] bg-[#b15636] font-semibold text-[#fdfaf3] shadow-sm"
+                    : "border-[#b15636]/25 bg-[#ece3d3]/90 text-[#1d241d] hover:border-[#b15636]/50 hover:bg-[#e7dcc9]"
+                }`}
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-1">
+                  <span
+                    title="Przeciągnij, aby zmienić kolejność"
+                    className={`mt-1 cursor-grab select-none text-[0.65rem] opacity-40 group-hover:opacity-80 ${
+                      isActive ? "text-[#fdfaf3]" : "text-[#8c5a3c]"
+                    }`}
+                  >
+                    ⋮⋮
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => togglePartCollapse(chapter.id)}
+                    title={isCollapsed ? "Rozwiń rozdziały części" : "Zwiń rozdziały części"}
+                    className={`mt-0.5 rounded px-1 py-0.5 text-[0.65rem] transition ${
+                      isActive
+                        ? "text-[#fdfaf3]/85 hover:bg-white/20"
+                        : "text-[#8c5a3c] hover:bg-[#1d241d]/10"
+                    }`}
+                  >
+                    {isCollapsed ? "▸" : "▾"}
+                  </button>
+
+                  <Link
+                    href={`/books/${bookId}?chapter=${chapter.id}`}
+                    className="min-w-0 flex-1 py-0.5"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`text-[0.65rem] font-extrabold tracking-[0.14em] uppercase ${
+                          isActive ? "text-[#fdfaf3]/85" : "text-[#b15636]"
+                        }`}
+                      >
+                        {entry.autoLabel ?? "Dział"}
+                      </span>
+                      {isCollapsed && childCount > 0 && (
+                        <span
+                          className={`rounded-full px-1.5 py-0 text-[0.6rem] font-bold ${
+                            isActive
+                              ? "bg-white/20 text-[#fdfaf3]"
+                              : "bg-[#b15636]/15 text-[#b15636]"
+                          }`}
+                        >
+                          {childCount}
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs font-bold leading-snug">{cleanPartTitle}</p>
+                    {chapter.subtitle?.trim() && (
+                      <p
+                        className={`truncate text-[0.68rem] italic leading-tight ${
+                          isActive ? "text-[#fdfaf3]/80" : "text-[#6d6255]"
+                        }`}
+                      >
+                        {chapter.subtitle.trim()}
+                      </p>
+                    )}
+                  </Link>
+                </div>
+
+                {/* Part action controls */}
+                <div
+                  className={`flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100 ${
+                    isActive ? "opacity-100" : ""
+                  }`}
+                >
+                  <form action={createChapterAction}>
+                    <input type="hidden" name="bookId" value={bookId} />
+                    <input type="hidden" name="afterPartId" value={chapter.id} />
+                    <button
+                      type="submit"
+                      title={
+                        entry.isUnnumbered
+                          ? `Dodaj nowy dodatek w sekcji „${cleanPartTitle}”`
+                          : `Dodaj nowy rozdział w ${entry.autoLabel ?? "tej części"}`
+                      }
+                      className={`rounded px-1.5 py-0.5 text-xs font-bold transition ${
+                        isActive
+                          ? "text-[#fdfaf3] hover:bg-white/20"
+                          : "text-[#b15636] hover:bg-[#b15636]/15"
+                      }`}
+                    >
+                      +
+                    </button>
+                  </form>
+                  <button
+                    onClick={() => handleMoveChapter(index, "up")}
+                    disabled={index === 0}
+                    title="Przesuń wyżej"
+                    className={`rounded p-1 text-xs transition disabled:opacity-20 ${
+                      isActive ? "hover:bg-white/20 text-[#fdfaf3]" : "hover:bg-[#1d241d]/10 text-[#52604e]"
+                    }`}
+                  >
+                    ▲
+                  </button>
+                  <button
+                    onClick={() => handleMoveChapter(index, "down")}
+                    disabled={index === chapters.length - 1}
+                    title="Przesuń niżej"
+                    className={`rounded p-1 text-xs transition disabled:opacity-20 ${
+                      isActive ? "hover:bg-white/20 text-[#fdfaf3]" : "hover:bg-[#1d241d]/10 text-[#52604e]"
+                    }`}
+                  >
+                    ▼
+                  </button>
+                  {chapters.length > 1 && (
+                    <button
+                      onClick={() => handleDeleteChapter(chapter.id, true)}
+                      disabled={deletingChapterId === chapter.id}
+                      title="Usuń część"
+                      className={`rounded p-1 text-xs transition ${
+                        isActive
+                          ? "text-[#fdfaf3]/75 hover:bg-white/20 hover:text-white"
+                          : "text-[#8c9785] hover:bg-red-100 hover:text-red-700"
+                      }`}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          }
 
           return (
             <div
               key={chapter.id}
-              className={`group relative flex items-center justify-between rounded-xl px-3 py-2 text-sm transition ${
-                isActive
-                  ? "bg-[#284c42] font-semibold text-[#f8f1dd] shadow-sm"
-                  : "text-[#52604e] hover:bg-[#e9e1d3]/80 hover:text-[#1d241d]"
+              {...dragHandlers}
+              className={`${isInsidePart ? "ml-3 border-l-2 border-[#b15636]/25 pl-2" : ""} ${
+                isDragging ? "opacity-40" : ""
               }`}
             >
-              <Link
-                href={`/books/${bookId}?chapter=${chapter.id}`}
-                className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5"
-              >
-                <span className={`text-xs ${isActive ? "text-[#f8f1dd]" : isToc ? "text-[#b15636]" : "text-[#8c9785]"}`}>
-                  {isToc ? "📑" : "📄"}
-                </span>
-                <span className="truncate">{chapter.title || "Bez tytułu"}</span>
-                {isToc && (
-                  <span className={`ml-auto mr-2 rounded px-1.5 py-0.5 text-[0.65rem] font-bold uppercase tracking-wider ${
-                    isActive ? "bg-white/20 text-[#f8f1dd]" : "bg-[#e5d2bd] text-[#52604e]"
-                  }`}>
-                    TOC
-                  </span>
-                )}
-              </Link>
-
-              {/* Action controls (reorder, delete) */}
               <div
-                className={`flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100 ${
-                  isActive ? "opacity-100" : ""
+                className={`group relative flex items-center justify-between rounded-xl px-2 py-2 text-sm transition ${
+                  isDragTarget ? "ring-2 ring-[#b15636]" : ""
+                } ${
+                  isActive
+                    ? "bg-[#284c42] font-semibold text-[#f8f1dd] shadow-sm"
+                    : "text-[#52604e] hover:bg-[#e9e1d3]/80 hover:text-[#1d241d]"
                 }`}
               >
-                {/* Move Up */}
-                <button
-                  onClick={() => handleMoveChapter(index, "up")}
-                  disabled={index === 0}
-                  title="Move up"
-                  className={`rounded p-1 text-xs transition disabled:opacity-20 ${
-                    isActive ? "hover:bg-white/20 text-[#f8f1dd]" : "hover:bg-[#1d241d]/10 text-[#52604e]"
+                <span
+                  title="Przeciągnij, aby zmienić kolejność"
+                  className={`mr-1 cursor-grab select-none text-[0.65rem] opacity-30 group-hover:opacity-75 ${
+                    isActive ? "text-[#f8f1dd]" : "text-[#66705f]"
                   }`}
                 >
-                  ▲
-                </button>
+                  ⋮⋮
+                </span>
+                <Link
+                  href={`/books/${bookId}?chapter=${chapter.id}`}
+                  className="flex min-w-0 flex-1 items-start gap-2 py-0.5"
+                >
+                  {isToc ? (
+                    <span className={`mt-0.5 text-xs ${isActive ? "text-[#f8f1dd]" : "text-[#b15636]"}`}>
+                      📑
+                    </span>
+                  ) : entry.isUnnumbered ? (
+                    <span
+                      title="Sekcja nienumerowana"
+                      className={`mt-0.5 inline-flex h-4 w-5 shrink-0 items-center justify-center text-[0.7rem] ${
+                        isActive ? "text-[#f8f1dd]/80" : "text-[#8c9785]"
+                      }`}
+                    >
+                      ◇
+                    </span>
+                  ) : (
+                    <span
+                      className={`mt-0.5 inline-flex h-4 min-w-[1.25rem] shrink-0 items-center justify-center rounded px-1 text-[0.65rem] font-bold tabular-nums ${
+                        isActive
+                          ? "bg-white/20 text-[#f8f1dd]"
+                          : "bg-[#e5d2bd]/80 text-[#52604e]"
+                      }`}
+                    >
+                      {entry.chapterNumber}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate leading-snug">{chapter.title || "Bez tytułu"}</p>
+                    {!isToc && chapter.subtitle?.trim() && (
+                      <p
+                        className={`truncate text-[0.7rem] italic leading-tight ${
+                          isActive ? "text-[#f8f1dd]/75" : "text-[#7a8474]"
+                        }`}
+                      >
+                        {chapter.subtitle.trim()}
+                      </p>
+                    )}
+                  </div>
+                  {isToc && (
+                    <span
+                      className={`ml-auto mr-1 rounded px-1.5 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider ${
+                        isActive ? "bg-white/20 text-[#f8f1dd]" : "bg-[#e5d2bd] text-[#52604e]"
+                      }`}
+                    >
+                      SPIS
+                    </span>
+                  )}
+                </Link>
 
-                {/* Move Down */}
-                <button
-                  onClick={() => handleMoveChapter(index, "down")}
-                  disabled={index === chapters.length - 1}
-                  title="Move down"
-                  className={`rounded p-1 text-xs transition disabled:opacity-20 ${
-                    isActive ? "hover:bg-white/20 text-[#f8f1dd]" : "hover:bg-[#1d241d]/10 text-[#52604e]"
+                {/* Action controls (reorder, delete) */}
+                <div
+                  className={`flex items-center gap-0.5 opacity-0 transition group-hover:opacity-100 ${
+                    isActive ? "opacity-100" : ""
                   }`}
                 >
-                  ▼
-                </button>
-
-                {/* Delete chapter */}
-                {chapters.length > 1 && (
                   <button
-                    onClick={() => handleDeleteChapter(chapter.id)}
-                    disabled={deletingChapterId === chapter.id}
-                    title="Delete"
-                    className={`rounded p-1 text-xs transition ${
-                      isActive
-                        ? "text-[#f8f1dd]/70 hover:bg-white/20 hover:text-red-300"
-                        : "text-[#8c9785] hover:bg-red-100 hover:text-red-700"
+                    onClick={() => handleMoveChapter(index, "up")}
+                    disabled={index === 0}
+                    title="Przesuń wyżej"
+                    className={`rounded p-1 text-xs transition disabled:opacity-20 ${
+                      isActive ? "hover:bg-white/20 text-[#f8f1dd]" : "hover:bg-[#1d241d]/10 text-[#52604e]"
                     }`}
                   >
-                    ✕
+                    ▲
                   </button>
-                )}
+                  <button
+                    onClick={() => handleMoveChapter(index, "down")}
+                    disabled={index === chapters.length - 1}
+                    title="Przesuń niżej"
+                    className={`rounded p-1 text-xs transition disabled:opacity-20 ${
+                      isActive ? "hover:bg-white/20 text-[#f8f1dd]" : "hover:bg-[#1d241d]/10 text-[#52604e]"
+                    }`}
+                  >
+                    ▼
+                  </button>
+                  {chapters.length > 1 && (
+                    <button
+                      onClick={() => handleDeleteChapter(chapter.id)}
+                      disabled={deletingChapterId === chapter.id}
+                      title="Usuń"
+                      className={`rounded p-1 text-xs transition ${
+                        isActive
+                          ? "text-[#f8f1dd]/70 hover:bg-white/20 hover:text-red-300"
+                          : "text-[#8c9785] hover:bg-red-100 hover:text-red-700"
+                      }`}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
         })}
       </nav>
 
-      {/* Add chapter and TOC buttons */}
-      <div className="mt-3 grid grid-cols-2 gap-2">
-        <form action={createChapterAction}>
+      {/* Inline Part Creator (lets you pick title, subtitle & exact insertion spot!) */}
+      {isAddingPart && (
+        <form
+          action={createPartAction}
+          onSubmit={() => {
+            setIsAddingPart(false);
+            setNewPartTitle("");
+            setNewPartSubtitle("");
+          }}
+          className="mt-3 rounded-2xl border border-[#b15636]/35 bg-[#fdfaf3] p-3 text-xs shadow-sm"
+        >
           <input type="hidden" name="bookId" value={bookId} />
-          <button
-            type="submit"
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1d241d]/25 bg-[#fdfaf3]/50 px-2 py-2 text-xs font-bold text-[#52604e] transition hover:border-[#b15636] hover:bg-[#fdfaf3] hover:text-[#b15636]"
-          >
-            <span>+</span> Rozdział
-          </button>
+          <p className="font-bold tracking-wider text-[#b15636] uppercase">
+            Nowa część książki
+          </p>
+          <input
+            type="text"
+            name="title"
+            value={newPartTitle}
+            onChange={(e) => setNewPartTitle(e.target.value)}
+            placeholder="Tytuł, np. System operacyjny"
+            autoFocus
+            className="mt-2 w-full rounded-lg border border-[#1d241d]/20 bg-white px-2.5 py-1.5 text-xs text-[#1d241d] outline-none focus:border-[#b15636]"
+          />
+          <input
+            type="text"
+            name="subtitle"
+            value={newPartSubtitle}
+            onChange={(e) => setNewPartSubtitle(e.target.value)}
+            placeholder="Podtytuł (opcjonalnie), np. Mapowanie..."
+            className="mt-1.5 w-full rounded-lg border border-[#1d241d]/20 bg-white px-2.5 py-1.5 text-xs italic text-[#1d241d] outline-none focus:border-[#b15636]"
+          />
+          <label className="mt-2 block text-[0.7rem] font-semibold text-[#52604e]">
+            Gdzie wstawić?
+            <select
+              key={defaultPartPosition}
+              name="position"
+              defaultValue={defaultPartPosition}
+              className="mt-1 w-full rounded-lg border border-[#1d241d]/20 bg-white px-2 py-1.5 text-xs text-[#1d241d] outline-none focus:border-[#b15636]"
+            >
+              {nonTocEntries.map((itemEntry) => (
+                <option key={itemEntry.item.id} value={`before:${itemEntry.item.id}`}>
+                  Przed: {itemEntry.item.title || "Bez tytułu"}
+                </option>
+              ))}
+              <option value="end">Na końcu książki</option>
+            </select>
+          </label>
+          <div className="mt-2.5 flex justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setIsAddingPart(false)}
+              className="rounded-lg px-2.5 py-1 text-xs text-[#52604e] hover:bg-[#e9e1d3]"
+            >
+              Anuluj
+            </button>
+            <button
+              type="submit"
+              className="rounded-lg bg-[#b15636] px-3 py-1 text-xs font-bold text-[#fdfaf3] hover:bg-[#964225]"
+            >
+              Wstaw część
+            </button>
+          </div>
         </form>
+      )}
+
+      {/* Add Part, Chapter, and TOC buttons */}
+      <div className="mt-3 space-y-2">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setIsAddingPart((prev) => !prev)}
+            title="Dodaj nową część książki (Część I, II, III...) w wybranym miejscu"
+            className={`flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed px-2 py-2 text-xs font-bold transition ${
+              isAddingPart
+                ? "border-[#b15636] bg-[#b15636] text-[#fdfaf3]"
+                : "border-[#b15636]/55 bg-[#fdfaf3]/70 text-[#b15636] hover:border-[#b15636] hover:bg-[#b15636] hover:text-[#fdfaf3]"
+            }`}
+          >
+            <span>+</span> Część
+          </button>
+
+          <form action={createChapterAction}>
+            <input type="hidden" name="bookId" value={bookId} />
+            <button
+              type="submit"
+              title="Dodaj nowy rozdział na końcu książki"
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#284c42]/45 bg-[#fdfaf3]/70 px-2 py-2 text-xs font-bold text-[#284c42] transition hover:border-[#284c42] hover:bg-[#284c42] hover:text-[#f8f1dd]"
+            >
+              <span>+</span> Rozdział
+            </button>
+          </form>
+        </div>
 
         <form action={createTocChapterAction}>
           <input type="hidden" name="bookId" value={bookId} />
           <button
             type="submit"
-            title="Wstaw nową stronę spisu treści (możesz dodać wiele stron spisu)"
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#b15636]/40 bg-[#fdfaf3]/50 px-2 py-2 text-xs font-bold text-[#b15636] transition hover:border-[#b15636] hover:bg-[#fdfaf3]"
+            title="Wstaw stronę spisu treści (możesz dodać wiele stron spisu)"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1d241d]/20 bg-[#fdfaf3]/40 px-2 py-1.5 text-[0.72rem] font-semibold text-[#66705f] transition hover:border-[#b15636]/50 hover:bg-[#fdfaf3] hover:text-[#b15636]"
           >
-            <span>📑</span> + Strona spisu
+            <span>📑</span> + Strona spisu treści
           </button>
         </form>
       </div>

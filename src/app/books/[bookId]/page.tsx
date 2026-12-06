@@ -1,15 +1,8 @@
 import { notFound } from "next/navigation";
 import { ChapterEditor } from "@/components/editor/chapter-editor";
 import { BookSidebar } from "@/components/sidebar/book-sidebar";
-import {
-  type BookFontFamily,
-  FRONT_MATTER_PAGES,
-  getBook,
-  getBookSettings,
-  listChapters,
-} from "@/lib/books";
-import { isTocChapter, splitChapters } from "@/lib/chapters";
-import { countPages } from "@/lib/pagination";
+import { type BookFontFamily, getBook, getBookSettings, listChapters } from "@/lib/books";
+import { buildPageLayout } from "@/lib/page-layout";
 
 export const dynamic = "force-dynamic";
 
@@ -34,20 +27,14 @@ export default async function BookWorkspacePage({ params, searchParams }: BookPa
   const activeChapterIndex = activeIndex !== -1 ? activeIndex : 0;
   const activeChapter = chapters[activeChapterIndex];
 
-  const { tocChapters } = splitChapters(chapters);
-
-  // Running page number for the active chapter, using the shared estimator so
-  // the footer numbers in the editor line up with the generated contents list.
-  const tocPageCount = Math.max(tocChapters.length, 1);
-  let startPageNumber = FRONT_MATTER_PAGES + tocPageCount + 1;
-  for (let i = 0; i < activeChapterIndex; i += 1) {
-    const chapter = chapters[i];
-    // A contents page is one sheet; its slot is already counted above.
-    if (isTocChapter(chapter)) {
-      continue;
-    }
-    startPageNumber += countPages(chapter.content, book.format);
-  }
+  const layout = buildPageLayout(book.format, settings);
+  const bookChapters = chapters.map((chapter) => ({
+    id: chapter.id,
+    title: chapter.title,
+    subtitle: chapter.subtitle,
+    content: chapter.content,
+    type: chapter.type,
+  }));
 
   return (
     <main className="h-screen overflow-hidden bg-[#e9e1d3] text-[#1d241d]">
@@ -76,15 +63,12 @@ export default async function BookWorkspacePage({ params, searchParams }: BookPa
               key={activeChapter.id}
               bookId={bookId}
               chapterId={activeChapter.id}
-              startPageNumber={startPageNumber}
               initialTitle={activeChapter.title}
+              initialSubtitle={activeChapter.subtitle}
               initialContent={activeChapter.content}
               chapterType={activeChapter.type}
-              bookTitle={book.title}
-              bookFormat={book.format}
-              fontFamily={settings.fontFamily as BookFontFamily}
-              fontSizePt={settings.fontSizePt}
-              lineHeight={settings.lineHeight / 100}
+              layout={layout}
+              bookChapters={bookChapters}
               hasError={Boolean(query.error)}
             />
           ) : (

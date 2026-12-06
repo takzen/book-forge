@@ -74,7 +74,7 @@ function startNextServerIfNeeded() {
       // Server not running, let's spawn next server directly
       const nextBin = path.join(__dirname, "..", "node_modules", "next", "dist", "bin", "next");
       const dotNextDir = path.join(__dirname, "..", ".next");
-      const hasBuild = fs.existsSync(dotNextDir);
+      const hasBuild = fs.existsSync(path.join(dotNextDir, "BUILD_ID"));
       const action = hasBuild && process.env.NODE_ENV !== "development" ? "start" : "dev";
       const nodeExec = getNodeExecutable();
 

@@ -1,11 +1,7 @@
 import { notFound } from "next/navigation";
 import { BookPreview } from "@/components/preview/book-preview";
-import {
-  type BookFontFamily,
-  getBook,
-  getBookSettings,
-  listChapters,
-} from "@/lib/books";
+import { getBook, getBookSettings, listChapters } from "@/lib/books";
+import { buildPageLayout } from "@/lib/page-layout";
 
 export const dynamic = "force-dynamic";
 
@@ -29,12 +25,9 @@ export default async function BookPreviewPage({ params }: PreviewPageProps) {
       bookId={bookId}
       bookTitle={book.title}
       bookAuthor={book.author}
-      bookFormat={book.format}
       coverImage={book.coverImage}
       chapters={chapters}
-      initialFontFamily={settings.fontFamily as BookFontFamily}
-      initialFontSize={settings.fontSizePt}
-      lineHeight={settings.lineHeight / 100}
+      layout={buildPageLayout(book.format, settings)}
     />
   );
 }

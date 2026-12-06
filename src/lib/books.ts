@@ -3,15 +3,19 @@ import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promi
 import { join } from "node:path";
 import { and, asc, desc, eq } from "drizzle-orm";
 import JSZip from "jszip";
-import { isTocChapter, splitChapters } from "@/lib/chapters";
+import {
+  annotateManuscript,
+  extractLeadingPartHeading,
+  isPartChapter,
+  isSectionChapter,
+  isTocChapter,
+  isUnnumberedChapterTitle,
+  splitChapters,
+} from "@/lib/chapters";
 import { toFilenameStem } from "@/lib/filename";
-import { countPages } from "@/lib/pagination";
 import { getDb } from "@/lib/db";
 import { getBookUploadsDir } from "@/lib/storage";
 import { bookSettings, books, chapters } from "@/lib/db/schema";
-
-/** Cover + title page, rendered ahead of the table of contents. */
-export const FRONT_MATTER_PAGES = 2;
 
 export type NewBookInput = {
   title: string;
@@ -248,9 +252,10 @@ export function generateTocMarkdown(
   itemsPerPage = 16
 ): string {
   const chapterList = listChapters(bookId);
-  const { tocChapters: existingTocs, regularChapters } = splitChapters(chapterList);
+  const { tocChapters: existingTocs } = splitChapters(chapterList);
+  const annotated = annotateManuscript(chapterList).filter((entry) => entry.kind !== "toc");
 
-  if (regularChapters.length === 0) {
+  if (annotated.length === 0) {
     return "# Spis treści\n\n*Brak rozdziałów do wyświetlenia.*";
   }
 
@@ -265,33 +270,38 @@ export function generateTocMarkdown(
   }
 
   const startIndex = (pageNumber - 1) * itemsPerPage;
-  const pageItems = regularChapters.slice(startIndex, startIndex + itemsPerPage);
+  const pageItems = annotated.slice(startIndex, startIndex + itemsPerPage);
 
   if (pageItems.length === 0 && pageNumber > 1) {
     return `### Spis treści (cd.)\n\n*(Brak kolejnych pozycji na tej stronie)*\n`;
-  }
-
-  const book = getBook(bookId);
-  const format = book?.format ?? "a5";
-
-  // Running page estimate, so the generated list carries the page each chapter
-  // starts on instead of a bare chapter number.
-  const frontMatterPages = FRONT_MATTER_PAGES + Math.max(existingTocs.length, 1);
-  const startPages: number[] = [];
-  let cursor = frontMatterPages + 1;
-  for (const chapter of regularChapters) {
-    startPages.push(cursor);
-    cursor += countPages(chapter.content, format);
   }
 
   const titleHeader =
     pageNumber === 1 ? "# Spis treści\n\n" : `### Spis treści (cd.)\n\n`;
 
   let md = titleHeader;
-  pageItems.forEach((ch, idx) => {
-    const globalIdx = startIndex + idx;
-    const title = ch.title || `Rozdział ${globalIdx + 1}`;
-    md += `${globalIdx + 1}. **${title}** — s. ${startPages[globalIdx]}\n`;
+  pageItems.forEach((entry) => {
+    const subtitle = entry.item.subtitle?.trim();
+    if (entry.kind === "part") {
+      md += `\n## ${entry.tocTitle}\n`;
+      if (subtitle) {
+        md += `*${subtitle}*\n`;
+      }
+      md += "\n";
+      return;
+    }
+
+    if (entry.isUnnumbered || entry.chapterNumber === null) {
+      const title = entry.item.title || "Sekcja";
+      md += subtitle ? `- **${title}** — *${subtitle}*\n` : `- **${title}**\n`;
+      return;
+    }
+
+    const num = entry.chapterNumber;
+    const title = entry.item.title || `Rozdział ${num}`;
+    // No page numbers: frozen into the text they would drift as the book
+    // changes. The printed contents are numbered from the real layout.
+    md += subtitle ? `${num}. **${title}** — *${subtitle}*\n` : `${num}. **${title}**\n`;
   });
 
   return md;
@@ -345,7 +355,15 @@ export function createTocChapter(bookId: string) {
   return chapterId;
 }
 
-export function createChapter(bookId: string) {
+export function createPart(
+  bookId: string,
+  options?: {
+    title?: string;
+    subtitle?: string;
+    beforeChapterId?: string;
+    atStart?: boolean;
+  }
+) {
   const db = getDb();
   const existingChapters = listChapters(bookId);
   const lastSortOrder = existingChapters.reduce(
@@ -353,24 +371,176 @@ export function createChapter(bookId: string) {
     -1
   );
 
-  // Name the chapter after how many real chapters exist, not after its
-  // sortOrder. Inserting table-of-contents pages shifts sortOrder, which used
-  // to produce gaps like a fourth chapter called "Chapter 7".
+  let insertSortOrder = lastSortOrder + 1;
+  if (options?.beforeChapterId) {
+    const target = existingChapters.find((ch) => ch.id === options.beforeChapterId);
+    if (target) {
+      insertSortOrder = target.sortOrder;
+    }
+  } else if (options?.atStart) {
+    const firstContent = existingChapters.find((ch) => !isTocChapter(ch));
+    insertSortOrder = firstContent ? firstContent.sortOrder : lastSortOrder + 1;
+  }
+
+  const now = Date.now();
+  const partId = randomUUID();
+  const title = options?.title?.trim() || "Nowa część";
+  const subtitle = options?.subtitle?.trim() || "";
+
+  db.transaction((tx) => {
+    if (insertSortOrder <= lastSortOrder) {
+      existingChapters.forEach((ch) => {
+        if (ch.sortOrder >= insertSortOrder) {
+          tx.update(chapters)
+            .set({ sortOrder: ch.sortOrder + 1, updatedAt: now })
+            .where(eq(chapters.id, ch.id))
+            .run();
+        }
+      });
+    }
+
+    tx.insert(chapters)
+      .values({
+        id: partId,
+        bookId,
+        title,
+        subtitle,
+        content: "",
+        type: "part",
+        sortOrder: insertSortOrder,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    tx.update(books).set({ updatedAt: now }).where(eq(books.id, bookId)).run();
+  });
+
+  return partId;
+}
+
+export function extractPartFromChapter(bookId: string, chapterId: string) {
+  const db = getDb();
+  const existingChapters = listChapters(bookId);
+  const target = existingChapters.find((ch) => ch.id === chapterId);
+  if (!target || isPartChapter(target) || isTocChapter(target)) {
+    return null;
+  }
+
+  const extracted = extractLeadingPartHeading(target.content);
+  if (!extracted) {
+    return null;
+  }
+
+  const now = Date.now();
+  const partId = randomUUID();
+  const insertSortOrder = target.sortOrder;
+
+  db.transaction((tx) => {
+    existingChapters.forEach((ch) => {
+      if (ch.sortOrder >= insertSortOrder) {
+        tx.update(chapters)
+          .set({ sortOrder: ch.sortOrder + 1, updatedAt: now })
+          .where(eq(chapters.id, ch.id))
+          .run();
+      }
+    });
+
+    tx.insert(chapters)
+      .values({
+        id: partId,
+        bookId,
+        title: extracted.partTitle,
+        subtitle: extracted.partSubtitle,
+        content: "",
+        type: "part",
+        sortOrder: insertSortOrder,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    tx.update(chapters)
+      .set({ content: extracted.remainingContent, updatedAt: now })
+      .where(and(eq(chapters.id, chapterId), eq(chapters.bookId, bookId)))
+      .run();
+
+    tx.update(books).set({ updatedAt: now }).where(eq(books.id, bookId)).run();
+  });
+
+  return {
+    partId,
+    partTitle: extracted.partTitle,
+    partSubtitle: extracted.partSubtitle,
+    remainingContent: extracted.remainingContent,
+  };
+}
+
+export function createChapter(
+  bookId: string,
+  options?: { afterPartId?: string; type?: "chapter" | "section" }
+) {
+  const db = getDb();
+  const existingChapters = listChapters(bookId);
+  const lastSortOrder = existingChapters.reduce(
+    (max, chapter) => Math.max(max, chapter.sortOrder),
+    -1
+  );
+
+  // Name the chapter after how many real numbered chapters exist, not after its
+  // sortOrder. Inserting table-of-contents pages, parts, or unnumbered sections
+  // shifts sortOrder, which used to produce gaps like a fourth chapter called "Chapter 7".
   const chapterCount = existingChapters.filter(
-    (chapter) => !isTocChapter(chapter)
+    (chapter) =>
+      !isTocChapter(chapter) &&
+      !isPartChapter(chapter) &&
+      !isSectionChapter(chapter) &&
+      !isUnnumberedChapterTitle(chapter.title)
   ).length;
+
+  let insertSortOrder = lastSortOrder + 1;
+  let itemType: "chapter" | "section" = options?.type === "section" ? "section" : "chapter";
+
+  if (options?.afterPartId) {
+    const partIdx = existingChapters.findIndex((ch) => ch.id === options.afterPartId);
+    if (partIdx !== -1) {
+      const parentPart = existingChapters[partIdx];
+      if (!options.type && isUnnumberedChapterTitle(parentPart.title)) {
+        itemType = "section";
+      }
+      const nextPart = existingChapters
+        .slice(partIdx + 1)
+        .find((ch) => isPartChapter(ch));
+      if (nextPart) {
+        insertSortOrder = nextPart.sortOrder;
+      }
+    }
+  }
 
   const now = Date.now();
   const chapterId = randomUUID();
+  const defaultTitle = itemType === "section" ? "Nowy dodatek" : `Chapter ${chapterCount + 1}`;
 
   db.transaction((tx) => {
+    if (insertSortOrder <= lastSortOrder) {
+      existingChapters.forEach((ch) => {
+        if (ch.sortOrder >= insertSortOrder) {
+          tx.update(chapters)
+            .set({ sortOrder: ch.sortOrder + 1, updatedAt: now })
+            .where(eq(chapters.id, ch.id))
+            .run();
+        }
+      });
+    }
+
     tx.insert(chapters)
       .values({
         id: chapterId,
         bookId,
-        title: `Chapter ${chapterCount + 1}`,
+        title: defaultTitle,
+        subtitle: "",
         content: "",
-        sortOrder: lastSortOrder + 1,
+        type: itemType,
+        sortOrder: insertSortOrder,
         createdAt: now,
         updatedAt: now,
       })
@@ -385,20 +555,56 @@ export function updateChapter({
   bookId,
   chapterId,
   title,
+  subtitle,
   content,
+  type,
 }: {
   bookId: string;
   chapterId: string;
   title: string;
+  subtitle?: string;
   content: string;
+  type?: "chapter" | "part" | "section" | "toc";
 }) {
+  const now = Date.now();
+  const db = getDb();
+
+  const updates: {
+    title: string;
+    content: string;
+    subtitle?: string;
+    type?: string;
+    updatedAt: number;
+  } = { title, content, updatedAt: now };
+
+  if (subtitle !== undefined) {
+    updates.subtitle = subtitle;
+  }
+  if (type === "chapter" || type === "part" || type === "section" || type === "toc") {
+    updates.type = type;
+  }
+
+  db.transaction((tx) => {
+    tx.update(chapters)
+      .set(updates)
+      .where(and(eq(chapters.id, chapterId), eq(chapters.bookId, bookId)))
+      .run();
+    tx.update(books).set({ updatedAt: now }).where(eq(books.id, bookId)).run();
+  });
+}
+
+export function updateChapterType(
+  bookId: string,
+  chapterId: string,
+  type: "chapter" | "part" | "section"
+) {
   const now = Date.now();
   const db = getDb();
 
   db.transaction((tx) => {
     tx.update(chapters)
-      .set({ title, content, updatedAt: now })
-      .where(eq(chapters.id, chapterId))
+      .set({ type, updatedAt: now })
+      .where(and(eq(chapters.id, chapterId), eq(chapters.bookId, bookId)))
       .run();
     tx.update(books).set({ updatedAt: now }).where(eq(books.id, bookId)).run();
   });
@@ -484,6 +690,7 @@ export async function duplicateBook(bookId: string) {
           bookId: newBookId,
           parentId: chapter.parentId,
           title: chapter.title,
+          subtitle: chapter.subtitle ?? "",
           content: newContent,
           type: chapter.type,
           sortOrder: chapter.sortOrder,
@@ -533,6 +740,7 @@ export async function exportBookToZip(bookId: string): Promise<{ filename: strin
     },
     chapters: chapterList.map((ch) => ({
       title: ch.title,
+      subtitle: ch.subtitle ?? "",
       sortOrder: ch.sortOrder,
       type: ch.type,
       content: ch.content,
@@ -580,6 +788,7 @@ export async function exportBookToZip(bookId: string): Promise<{ filename: strin
 
 type ImportedChapter = {
   title?: string;
+  subtitle?: string;
   content?: string;
   type?: string;
   sortOrder?: number;
@@ -720,8 +929,16 @@ export async function importBookFromZip(zipBuffer: Buffer): Promise<string> {
             id: randomUUID(),
             bookId: newBookId,
             title: ch.title || `Chapter ${idx + 1}`,
+            subtitle: typeof ch.subtitle === "string" ? ch.subtitle : "",
             content,
-            type: ch.type === "toc" ? "toc" : "chapter",
+            type:
+              ch.type === "toc"
+                ? "toc"
+                : ch.type === "part"
+                  ? "part"
+                  : ch.type === "section"
+                    ? "section"
+                    : "chapter",
             sortOrder: typeof ch.sortOrder === "number" ? ch.sortOrder : idx,
             createdAt: now,
             updatedAt: now,

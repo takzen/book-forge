@@ -44,6 +44,7 @@ function createDatabase() {
       book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
       parent_id TEXT,
       title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
       content TEXT NOT NULL DEFAULT '',
       type TEXT NOT NULL DEFAULT 'chapter',
       sort_order INTEGER NOT NULL DEFAULT 0,
@@ -71,6 +72,11 @@ function createDatabase() {
   }
   try {
     sqlite.exec("ALTER TABLE books ADD COLUMN cover_design TEXT NOT NULL DEFAULT '';");
+  } catch {
+    // Column already exists
+  }
+  try {
+    sqlite.exec("ALTER TABLE chapters ADD COLUMN subtitle TEXT NOT NULL DEFAULT '';");
   } catch {
     // Column already exists
   }

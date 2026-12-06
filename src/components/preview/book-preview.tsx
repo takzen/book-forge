@@ -1,96 +1,89 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import { splitChapters } from "@/lib/chapters";
-import { countPages } from "@/lib/pagination";
+import { useMemo, useState } from "react";
+import { useBookPageMap } from "@/components/pagination/book-page-map";
+import { ManuscriptFlowContent, TocFlowContent } from "@/components/pagination/flow-content";
+import { PageSheet, PagedFlow } from "@/components/pagination/paged-flow";
+import { annotateManuscript } from "@/lib/chapters";
+import {
+  FRONT_MATTER_PAGES,
+  type FontKey,
+  PAGE_SIZES_MM,
+  type PageLayout,
+} from "@/lib/page-layout";
 
 type ChapterItem = {
   id: string;
   title: string;
+  subtitle?: string;
   content: string;
   sortOrder: number;
   type?: string;
 };
 
-type FontFamily = "serif" | "sans" | "mono";
-
 type BookPreviewProps = {
   bookId: string;
   bookTitle: string;
   bookAuthor: string;
-  bookFormat: string;
   coverImage?: string;
   chapters: ChapterItem[];
-  initialFontFamily?: FontFamily;
-  initialFontSize?: number;
-  lineHeight?: number;
+  /** Layout from the book's saved settings; font and size can be tried out here. */
+  layout: PageLayout;
 };
 
-const FONT_CLASSES: Record<FontFamily, string> = {
-  serif: "font-book-serif",
-  sans: "font-book-sans",
-  mono: "font-book-mono",
+const FORMAT_NAMES: Record<string, string> = {
+  a5: "A5 (148 × 210 mm)",
+  "six-by-nine": "6 × 9 in (152 × 229 mm)",
+  a4: "A4 (210 × 297 mm)",
 };
-
-const FORMAT_DIMENSIONS: Record<
-  string,
-  { name: string; widthMm: number; heightMm: number; cssSize: string }
-> = {
-  a5: { name: "A5 (148 × 210 mm)", widthMm: 148, heightMm: 210, cssSize: "148mm 210mm" },
-  "six-by-nine": {
-    name: "6 × 9 in (152 × 229 mm)",
-    widthMm: 152.4,
-    heightMm: 228.6,
-    cssSize: "152.4mm 228.6mm",
-  },
-  a4: { name: "A4 (210 × 297 mm)", widthMm: 210, heightMm: 297, cssSize: "210mm 297mm" },
-};
-
-/** CSS pixels per millimetre at 96 dpi. */
-const PX_PER_MM = 96 / 25.4;
 
 export function BookPreview({
   bookId,
   bookTitle,
   bookAuthor,
-  bookFormat,
   coverImage,
   chapters,
-  initialFontFamily = "serif",
-  initialFontSize = 11,
-  lineHeight = 1.6,
+  layout: savedLayout,
 }: BookPreviewProps) {
-  const [fontFamily, setFontFamily] = useState<FontFamily>(initialFontFamily);
-  const [fontSize, setFontSize] = useState<number>(initialFontSize);
+  const [fontFamily, setFontFamily] = useState<FontKey>(savedLayout.fontFamily);
+  const [fontSize, setFontSize] = useState<number>(savedLayout.fontSizePt);
   const [profile, setProfile] = useState<"screen" | "print">("screen");
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [exportMessage, setExportMessage] = useState("");
 
-  const currentFormat = FORMAT_DIMENSIONS[bookFormat] || FORMAT_DIMENSIONS.a5;
-  const fontClass = FONT_CLASSES[fontFamily];
+  const layout = useMemo<PageLayout>(
+    () => ({ ...savedLayout, fontFamily, fontSizePt: fontSize }),
+    [savedLayout, fontFamily, fontSize]
+  );
+  const pageSize = PAGE_SIZES_MM[layout.format] ?? PAGE_SIZES_MM.a5;
 
-  const { tocChapters, regularChapters } = splitChapters(chapters);
+  const { tocSegments, mapChapters } = useMemo(() => {
+    const annotated = annotateManuscript(chapters);
+    const tocSegments = annotated
+      .filter((entry) => entry.kind === "toc")
+      .map((entry) => ({ id: entry.item.id, content: entry.item.content }));
+    const mapChapters = annotated
+      .filter((entry) => entry.kind !== "toc")
+      .map((entry) => ({
+        id: entry.item.id,
+        title: entry.item.title.trim() || entry.autoLabel || "Bez tytułu",
+        subtitle: entry.item.subtitle ?? "",
+        content: entry.item.content,
+        kind: (entry.kind === "part" ? "part" : "chapter") as "part" | "chapter",
+        eyebrow: entry.eyebrow,
+        tocTitle: entry.tocTitle,
+        inPart: entry.parentPartId !== null,
+      }));
+    return { tocSegments, mapChapters };
+  }, [chapters]);
 
-  const sheetStyle = {
-    width: `${currentFormat.widthMm * PX_PER_MM}px`,
-    minHeight: `${currentFormat.heightMm * PX_PER_MM}px`,
-  };
-
-  // Page numbers use the same estimator as the editor and the printed contents
-  // list, counting the cover and the title page as pages 1 and 2.
-  const frontMatterPages = 2;
-  const tocPageCount = Math.max(tocChapters.length, 1);
-  const firstBodyPage = frontMatterPages + tocPageCount + 1;
-
-  const chapterStartPages: number[] = [];
-  let cursor = firstBodyPage;
-  for (const chapter of regularChapters) {
-    chapterStartPages.push(cursor);
-    cursor += countPages(chapter.content, bookFormat);
-  }
+  // Page numbers measured from the same layout the PDF is printed from.
+  const { pageMap, measurers } = useBookPageMap({
+    layout,
+    tocSegments,
+    chapters: mapChapters,
+  });
 
   function handlePrint() {
     window.print();
@@ -153,7 +146,7 @@ export function BookPreview({
           <span className="h-4 w-[1px] bg-white/20" />
           <h1 className="font-serif text-lg font-bold tracking-tight text-white">{bookTitle}</h1>
           <span className="rounded-md bg-white/10 px-2 py-0.5 text-[0.7rem] font-semibold text-[#d99d67]">
-            {currentFormat.name}
+            {FORMAT_NAMES[layout.format] ?? layout.format}
           </span>
         </div>
 
@@ -164,7 +157,7 @@ export function BookPreview({
             <span className="text-white/60">Font:</span>
             <select
               value={fontFamily}
-              onChange={(e) => setFontFamily(e.target.value as FontFamily)}
+              onChange={(e) => setFontFamily(e.target.value as FontKey)}
               className="bg-transparent font-semibold text-white outline-none"
             >
               <option value="serif" className="bg-[#284c42] text-white">Serif (Classic)</option>
@@ -252,14 +245,14 @@ export function BookPreview({
         </div>
       )}
 
-      {/* Book Sheet Container */}
-      <main className="mx-auto flex flex-col items-center gap-10 py-8 px-4 sm:px-6 print:m-0 print:p-0 print:gap-0">
+      {/* Book pages — the same layout, pagination and folios as the PDF */}
+      <main className="mx-auto flex flex-col items-center gap-10 px-4 py-8 sm:px-6 print:m-0 print:gap-0 print:p-0">
         <style
           dangerouslySetInnerHTML={{
             __html: `
           @media print {
             @page {
-              size: ${currentFormat.cssSize};
+              size: ${pageSize.width}mm ${pageSize.height}mm;
               margin: 0;
             }
             body {
@@ -269,166 +262,105 @@ export function BookPreview({
             .book-page {
               margin: 0 !important;
               box-shadow: none !important;
-              border: none !important;
-            }
-            .chapter-page {
-              break-before: page;
+              break-after: page;
             }
           }
         `,
           }}
         />
 
-        {/* 1. COVER PAGE */}
-        <section
-          style={sheetStyle}
-          className="book-page relative flex flex-col justify-between overflow-hidden bg-[#f7f3eb] p-10 shadow-2xl transition print:shadow-none"
+        {/* 1. COVER — no folio, as in print */}
+        <div
+          className="book-page relative shrink-0 overflow-hidden shadow-2xl"
+          style={{
+            width: `${pageSize.width}mm`,
+            height: `${pageSize.height}mm`,
+            background: coverImage ? undefined : "#f7f3eb",
+          }}
         >
           {coverImage ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={coverImage}
-              alt="Book cover"
-              className="absolute inset-0 h-full w-full object-cover"
-            />
+            <img src={coverImage} alt="Okładka" className="h-full w-full object-cover" />
           ) : (
-            <div className="flex h-full flex-col justify-between border-4 border-[#b15636] p-10 text-center">
+            <div className="flex h-full flex-col justify-between border-[12px] border-[#b15636] p-16 text-center text-[#1d241d]">
+              <p className="font-sans text-xs font-bold tracking-[0.25em] text-[#b15636] uppercase">
+                EDYCJA BOOK FORGE
+              </p>
               <div>
-                <p className="font-sans text-xs font-bold tracking-[0.25em] text-[#b15636] uppercase">BOOK FORGE EDITION</p>
+                <h1 className="font-serif text-5xl font-bold tracking-tight">{bookTitle}</h1>
+                <p className="mt-4 text-xl text-[#52604e]">Rękopis</p>
               </div>
               <div>
-                <h1 className="font-serif text-4xl font-bold tracking-tight text-[#1d241d] sm:text-5xl">{bookTitle}</h1>
-                <p className="mt-4 text-lg text-[#52604e]">A Work in Progress</p>
-              </div>
-              <div>
-                <p className="font-serif text-base italic text-[#1d241d]">{bookAuthor || "Anonymous"}</p>
+                <p className="font-serif text-lg italic">{bookAuthor || "Anonimowy Autor"}</p>
+                <p className="mt-2 text-xs tracking-widest text-[#52604e] uppercase">
+                  {layout.format.toUpperCase()} · MANUSKRYPT
+                </p>
               </div>
             </div>
           )}
-        </section>
+        </div>
 
         {/* 2. TITLE PAGE */}
-        <section
-          style={sheetStyle}
-          className="book-page flex flex-col justify-between bg-white p-12 sm:p-16 shadow-2xl print:shadow-none"
-        >
-          <div />
-          <div className="text-center">
-            <h1 className="font-serif text-3xl font-bold tracking-tight text-[#1d241d] sm:text-4xl">{bookTitle}</h1>
-            <div className="mx-auto my-6 h-[1px] w-16 bg-[#b15636]" />
-            <p className="font-serif text-lg text-[#52604e]">{bookAuthor || "Anonymous Author"}</p>
-          </div>
-
-          <div className="border-t border-[#1d241d]/10 pt-6 text-center text-xs text-[#66705f]">
-            <p className="font-semibold text-[#1d241d]">{bookTitle}</p>
-          </div>
-        </section>
-
-        {/* 3. TABLE OF CONTENTS */}
-        {tocChapters.length > 0
-          ? tocChapters.map((tocChapter, pageIdx) => (
-              <section
-                key={tocChapter.id}
-                id={`chapter-${tocChapter.id}`}
-                style={sheetStyle}
-                className="book-page flex flex-col justify-between bg-white p-12 sm:p-16 shadow-2xl print:shadow-none"
-              >
-                <header className="border-b border-[#1d241d]/15 pb-4 text-center">
-                  <h2 className="font-serif text-2xl font-bold tracking-tight text-[#1d241d] uppercase">
-                    {pageIdx === 0 ? "Spis treści" : "Spis treści (cd.)"}
-                  </h2>
-                </header>
-
-                <div className="my-6 flex-1">
-                  <article
-                    className={`book-prose ${fontClass} text-[#222822]`}
-                    style={{ fontSize: `${fontSize}pt`, lineHeight }}
-                  >
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                      {tocChapter.content}
-                    </ReactMarkdown>
-                  </article>
-                </div>
-
-                <div className="border-t border-[#1d241d]/10 pt-3 text-center text-xs text-[#66705f]">
-                  {frontMatterPages + pageIdx + 1}
-                </div>
-              </section>
-            ))
-          : (
-              <section
-                style={sheetStyle}
-                className="book-page flex flex-col justify-between bg-white p-12 sm:p-16 shadow-2xl print:shadow-none"
-              >
-                <header className="border-b border-[#1d241d]/15 pb-4 text-center">
-                  <h2 className="font-serif text-2xl font-bold tracking-tight text-[#1d241d] uppercase">
-                    Spis treści
-                  </h2>
-                </header>
-
-                <nav className="my-6 flex-1 space-y-3 text-sm">
-                  {regularChapters.map((chapter, index) => (
-                    <a
-                      key={chapter.id}
-                      href={`#chapter-${chapter.id}`}
-                      className="group flex items-baseline gap-2 border-b border-dotted border-[#1d241d]/20 pb-1 text-[#1d241d] transition hover:text-[#b15636]"
-                    >
-                      <span className="font-serif font-semibold">
-                        {chapter.title || "Bez tytułu"}
-                      </span>
-                      <span className="flex-1" />
-                      <span className="tabular-nums text-xs text-[#66705f]">
-                        {chapterStartPages[index]}
-                      </span>
-                    </a>
-                  ))}
-                </nav>
-
-                <footer className="border-t border-[#1d241d]/10 pt-4 text-center text-xs text-[#66705f]">
-                  {frontMatterPages + 1}
-                </footer>
-              </section>
-            )}
-
-        {/* 4. CHAPTER PAGES */}
-        {regularChapters.map((chapter, index) => (
-          <section
-            key={chapter.id}
-            id={`chapter-${chapter.id}`}
-            style={sheetStyle}
-            className="book-page chapter-page flex flex-col justify-between bg-white p-12 sm:p-16 shadow-2xl print:shadow-none"
+        <PageSheet layout={layout} pageNumber={FRONT_MATTER_PAGES} className="shadow-2xl">
+          <div
+            className={`flex h-full flex-col items-center justify-center text-center text-[#1d241d] ${
+              { serif: "font-book-serif", sans: "font-book-sans", mono: "font-book-mono" }[fontFamily]
+            }`}
+            style={{ fontSize: `${fontSize}pt`, lineHeight: layout.lineHeight }}
           >
-            {/* Running head */}
-            <div className="flex items-center justify-between border-b border-[#1d241d]/10 pb-3 text-[0.7rem] text-[#66705f]">
-              <span className="font-serif italic">{bookTitle}</span>
-              <span className="font-sans font-semibold tracking-wider text-[#b15636] uppercase">
-                {chapter.title}
-              </span>
-            </div>
+            <h1 className="text-4xl font-bold tracking-tight">{bookTitle}</h1>
+            <p className="mt-6 text-xl text-[#52604e]">{bookAuthor || "Anonimowy Autor"}</p>
+          </div>
+        </PageSheet>
 
-            {/* Chapter body */}
-            <div className="flex-1 py-8">
-              <div className="mb-8">
-                <h2 className="mt-1 font-serif text-3xl font-bold tracking-tight text-[#1d241d]">
-                  {chapter.title}
-                </h2>
-                <div className="mt-4 h-[1px] w-12 bg-[#b15636]" />
-              </div>
+        {/* 3. TABLE OF CONTENTS — one continuous flow, as printed */}
+        <PagedFlow
+          layout={layout}
+          className="toc-flow"
+          startPage={FRONT_MATTER_PAGES + 1}
+          textColor="#1d241d"
+          sheetClassName="shadow-2xl"
+        >
+          <TocFlowContent
+            segments={tocSegments}
+            autoEntries={mapChapters.map((chapter) => ({
+              id: chapter.id,
+              title: chapter.tocTitle,
+              subtitle: chapter.subtitle,
+              kind: chapter.kind,
+              inPart: chapter.inPart,
+            }))}
+            pageNumbers={pageMap?.chapterStart ?? {}}
+          />
+        </PagedFlow>
 
-              <article
-                className={`book-prose ${fontClass} text-[#222822]`}
-                style={{ fontSize: `${fontSize}pt`, lineHeight }}
+        {/* 4. CHAPTERS — each on a fresh page (blank page first for recto / verso) */}
+        {mapChapters.map((chapter) => {
+          const start = pageMap?.chapterStart[chapter.id] ?? null;
+          return (
+            <div key={chapter.id} id={`chapter-${chapter.id}`} className="contents">
+              {pageMap?.blankBefore[chapter.id] && start !== null && (
+                <PageSheet layout={layout} pageNumber={start - 1} className="shadow-2xl" />
+              )}
+              <PagedFlow
+                layout={layout}
+                startPage={start}
+                textColor="#1d241d"
+                sheetClassName="shadow-2xl"
               >
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{chapter.content}</ReactMarkdown>
-              </article>
+                <ManuscriptFlowContent
+                  kind={chapter.kind}
+                  title={chapter.title}
+                  subtitle={chapter.subtitle}
+                  eyebrow={chapter.eyebrow}
+                  content={chapter.content}
+                />
+              </PagedFlow>
             </div>
+          );
+        })}
 
-            {/* Page footer */}
-            <div className="border-t border-[#1d241d]/10 pt-3 text-center text-xs text-[#66705f]">
-              {chapterStartPages[index]}
-            </div>
-          </section>
-        ))}
+        {measurers}
       </main>
     </div>
   );
