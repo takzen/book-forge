@@ -395,6 +395,161 @@ export function annotateManuscript<T extends ChapterLike>(
   });
 }
 
+export type EditorialNote = {
+  /** 1-based index of the note inside the chapter. */
+  index: number;
+  text: string;
+  /** Character offset in the raw Markdown string (start of `{{!`). */
+  start: number;
+  /** Character offset right after the closing `}}`. */
+  end: number;
+};
+
+const EDITORIAL_NOTE_PATTERN = /\{\{!\s*([\s\S]*?)\s*\}\}/g;
+
+export function extractEditorialNotes(content: string): EditorialNote[] {
+  const notes: EditorialNote[] = [];
+  let match: RegExpExecArray | null;
+  const regex = new RegExp(EDITORIAL_NOTE_PATTERN.source, "g");
+
+  while ((match = regex.exec(content)) !== null) {
+    notes.push({
+      index: notes.length + 1,
+      text: match[1].trim(),
+      start: match.index,
+      end: match.index + match[0].length,
+    });
+  }
+
+  return notes;
+}
+
+export function countEditorialNotes(content: string): number {
+  return extractEditorialNotes(content).length;
+}
+
+/**
+ * Strips inline editorial notes (`{{! ... }}`) so they never appear in the
+ * printed PDF, full Book Preview, page-map measurements, or word counts.
+ */
+export function stripEditorialNotes(content: string): string {
+  if (!content.includes("{{!")) {
+    return content;
+  }
+
+  // First remove lines that contain ONLY an editorial note (plus whitespace).
+  const withoutStandalone = content.replace(
+    /^[ \t]*\{\{![\s\S]*?\}\}[ \t]*(?:\r?\n|$)/gm,
+    ""
+  );
+
+  // Then remove inline notes, collapsing accidental double spaces left behind.
+  return withoutStandalone
+    .replace(/[ \t]*\{\{![\s\S]*?\}\}[ \t]*/g, (match, offset, full) => {
+      const before = offset > 0 ? full[offset - 1] : "";
+      const after = full[offset + match.length] ?? "";
+      if (!before || before === "\n" || !after || after === "\n") {
+        return "";
+      }
+      if (/^[.,;:!?)\]»”]/.test(after)) {
+        return "";
+      }
+      return " ";
+    })
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+/**
+ * Removes a single editorial note by its exact span in the chapter's Markdown.
+ */
+export function removeEditorialNoteAt(
+  content: string,
+  start: number,
+  end: number
+): string {
+  if (start < 0 || end > content.length || start >= end) {
+    return content;
+  }
+
+  const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+  const nextNewline = content.indexOf("\n", end);
+  const lineEnd = nextNewline === -1 ? content.length : nextNewline;
+
+  const beforeOnLine = content.slice(lineStart, start);
+  const afterOnLine = content.slice(end, lineEnd);
+
+  // If the note occupies the whole line on its own, remove the entire line.
+  if (beforeOnLine.trim() === "" && afterOnLine.trim() === "") {
+    const cutStart = lineStart;
+    const cutEnd = nextNewline === -1 ? lineEnd : nextNewline + 1;
+    return `${content.slice(0, cutStart)}${content.slice(cutEnd)}`.replace(/\n{3,}/g, "\n\n");
+  }
+
+  const before = content.slice(0, start);
+  const after = content.slice(end);
+  if (before.endsWith(" ") && after.startsWith(" ")) {
+    return `${before}${after.slice(1)}`;
+  }
+  if (before.endsWith(" ") && /^[.,;:!?)\]»”]/.test(after)) {
+    return `${before.slice(0, -1)}${after}`;
+  }
+  return `${before}${after}`;
+}
+
+/**
+ * Rewrites `{{! note }}` markers into synthetic anchor links that
+ * `ChapterFlowContent` / `PartFlowContent` render as amber sticky chips when
+ * `showNotes` is enabled in the editor preview.
+ */
+export function formatEditorialNotesForPreview(content: string): string {
+  if (!content.includes("{{!")) {
+    return content;
+  }
+
+  let counter = 0;
+  return content.replace(EDITORIAL_NOTE_PATTERN, (_match, rawText: string) => {
+    counter += 1;
+    const clean = rawText
+      .replace(/\s+/g, " ")
+      .replace(/\[/g, "(")
+      .replace(/\]/g, ")")
+      .trim();
+    const label = clean ? `#${counter}: ${clean}` : `#${counter}: (pusta uwaga)`;
+    return `[${label}](#editorial-note-${counter})`;
+  });
+}
+
 export function countWords(text: string): number {
-  return text.trim().match(/\S+/g)?.length ?? 0;
+  return stripEditorialNotes(text).trim().match(/\S+/g)?.length ?? 0;
+}
+
+const PROTECTED_MARKDOWN_SEGMENTS =
+  /(```[\s\S]*?```|`[^`\n]*`|\]\([^)]*\)|https?:\/\/\S+)/g;
+
+/**
+ * Binds Polish single-letter prepositions and conjunctions ("sierotki": a, i,
+ * o, u, w, z) to the following word with a non-breaking space at render time
+ * so they never dangle at the end of a justified book line.
+ *
+ * Code blocks, inline code, link destinations, and raw URLs are left verbatim.
+ */
+export function bindPolishOrphans(markdown: string): string {
+  if (!markdown) return markdown;
+
+  return markdown
+    .split(PROTECTED_MARKDOWN_SEGMENTS)
+    .map((segment, index) => {
+      // Odd indices are the captured protected segments (code / URLs / link hrefs).
+      if (index % 2 === 1) return segment;
+      let prev = segment;
+      while (true) {
+        const next = prev.replace(
+          /(^|[\s(„«\[—–-])([aiouwzAIOUWZ]) (?=\S)/g,
+          "$1$2\u00A0"
+        );
+        if (next === prev) return next;
+        prev = next;
+      }
+    })
+    .join("");
 }

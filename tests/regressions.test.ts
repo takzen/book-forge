@@ -19,10 +19,17 @@ import {
 } from "@/lib/books";
 import {
   annotateManuscript,
+  bindPolishOrphans,
+  countEditorialNotes,
+  countWords,
+  extractEditorialNotes,
   extractLeadingPartHeading,
+  formatEditorialNotesForPreview,
   isTocChapter,
+  removeEditorialNoteAt,
   splitChapters,
   stripDuplicateTitleHeading,
+  stripEditorialNotes,
   toRoman,
 } from "@/lib/chapters";
 import { toFilenameStem } from "@/lib/filename";
@@ -437,5 +444,66 @@ describe("parts, subtitles, and automatic numbering", () => {
       if (dupBookId) await deleteBook(dupBookId);
       if (importedBookId) await deleteBook(importedBookId);
     }
+  });
+});
+
+describe("inline editorial notes", () => {
+  it("extracts, counts, strips, formats, and resolves notes cleanly", () => {
+    const md = [
+      "Pierwsze zdanie {{! sprawdzić rok }} w akapicie.",
+      "",
+      "{{! dodać przykład z badań }}",
+      "",
+      "Drugie zdanie {{! dopisać źródło }}.",
+    ].join("\n");
+
+    const notes = extractEditorialNotes(md);
+    expect(notes).toHaveLength(3);
+    expect(notes.map((n) => n.text)).toEqual([
+      "sprawdzić rok",
+      "dodać przykład z badań",
+      "dopisać źródło",
+    ]);
+    expect(countEditorialNotes(md)).toBe(3);
+
+    // Stripping leaves clean prose with no double spaces or space before punctuation.
+    const clean = stripEditorialNotes(md);
+    expect(clean).toBe("Pierwsze zdanie w akapicie.\n\nDrugie zdanie.");
+    expect(countWords(md)).toBe(countWords(clean));
+
+    // Preview formatting turns notes into numbered synthetic anchor links.
+    const preview = formatEditorialNotesForPreview("Tekst {{! sprawdzić [Ryc. 1] }} dalej.");
+    expect(preview).toBe("Tekst [#1: sprawdzić (Ryc. 1)](#editorial-note-1) dalej.");
+
+    // Resolving a single standalone note removes its line without touching others.
+    const afterResolveStandalone = removeEditorialNoteAt(md, notes[1].start, notes[1].end);
+    expect(countEditorialNotes(afterResolveStandalone)).toBe(2);
+    expect(afterResolveStandalone).not.toContain("dodać przykład");
+
+    // Resolving an inline note before punctuation cleans up the preceding space.
+    const updatedNotes = extractEditorialNotes(afterResolveStandalone);
+    const last = updatedNotes[1];
+    const afterResolveInline = removeEditorialNoteAt(
+      afterResolveStandalone,
+      last.start,
+      last.end
+    );
+    expect(afterResolveInline).toContain("Drugie zdanie.");
+    expect(countEditorialNotes(afterResolveInline)).toBe(1);
+  });
+
+  it("binds Polish single-letter orphans without altering code or URLs", () => {
+    const input =
+      "W domu i w pracy (a o świcie) z *okna* widać `w kodzie` oraz [link w tekście](https://example.com/a w).";
+    const output = bindPolishOrphans(input);
+
+    expect(output).toBe(
+      "W\u00A0domu i\u00A0w\u00A0pracy (a\u00A0o\u00A0świcie) z\u00A0*okna* widać `w kodzie` oraz [link w\u00A0tekście](https://example.com/a w)."
+    );
+
+    const fenced = "Przed w tekstem\n```\nw bloku i z kodem\n```\nPo z tekstem";
+    expect(bindPolishOrphans(fenced)).toBe(
+      "Przed w\u00A0tekstem\n```\nw bloku i z kodem\n```\nPo z\u00A0tekstem"
+    );
   });
 });

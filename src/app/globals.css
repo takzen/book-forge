@@ -90,27 +90,29 @@ button {
   .book-prose h6 {
     font-family: inherit;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.25;
     letter-spacing: -0.015em;
+    text-align: left;
+    hyphens: none;
     break-after: avoid;
     page-break-after: avoid;
   }
 
   .book-prose h1 {
     font-size: 1.9em;
-    margin: 0 0 0.7em;
+    margin: 0 0 0.8em;
   }
   .book-prose h2 {
-    font-size: 1.5em;
-    margin: 1.6em 0 0.6em;
+    font-size: 1.42em;
+    margin: 1.6em 0 0.8em;
   }
   .book-prose h3 {
-    font-size: 1.25em;
-    margin: 1.4em 0 0.5em;
+    font-size: 1.2em;
+    margin: 1.4em 0 0.6em;
   }
   .book-prose h4 {
-    font-size: 1.1em;
-    margin: 1.3em 0 0.5em;
+    font-size: 1.08em;
+    margin: 1.2em 0 0.5em;
   }
   .book-prose h5,
   .book-prose h6 {
@@ -118,10 +120,62 @@ button {
     margin: 1.2em 0 0.4em;
   }
 
+  /*
+   * Classic Polish book typesetting: justified text with automatic hyphenation
+   * and first-line paragraph indents instead of blank inter-paragraph gaps, so
+   * text stays locked to an even baseline grid and fills pages evenly to the
+   * bottom margin.
+   */
   .book-prose p {
-    margin: 0 0 1em;
-    orphans: 2;
-    widows: 2;
+    margin: 0;
+    text-indent: 1.5em;
+    text-align: justify;
+    hyphens: auto;
+    -webkit-hyphens: auto;
+    orphans: 1;
+    widows: 1;
+  }
+
+  .book-prose .chapter-opening + p,
+  .book-prose .part-body > p:first-child,
+  .book-prose h1 + p,
+  .book-prose h2 + p,
+  .book-prose h3 + p,
+  .book-prose h4 + p,
+  .book-prose blockquote + p,
+  .book-prose hr + p,
+  .book-prose ul + p,
+  .book-prose ol + p,
+  .book-prose p:has(> img),
+  .book-prose p:has(> img) + p,
+  .book-prose p:has(> img) + p:has(> em:only-child) + p {
+    text-indent: 0;
+  }
+
+  /* Keep figures paired with their italicized captions across page breaks. */
+  .book-prose p:has(> img) {
+    margin: 1.15em 0 0.35em;
+    text-align: center;
+    hyphens: none;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .book-prose p:has(> img) + p:has(> em:only-child) {
+    margin: 0 0 1.2em;
+    font-size: 0.85em;
+    line-height: 1.45;
+    text-align: left;
+    hyphens: none;
+    color: #52604e;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .book-prose p:has(> img) img {
+    margin: 0 auto;
   }
 
   /*
@@ -157,15 +211,31 @@ button {
   }
 
   .book-prose blockquote {
-    margin: 1.3em 0;
-    border-left: 3px solid #d99d67;
+    margin: 1.2em 0;
+    border-left: 2.5px solid #d99d67;
     padding-left: 1em;
     color: #52604e;
     font-style: italic;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .book-prose blockquote p {
+    text-indent: 0;
+    text-align: left;
+    hyphens: none;
+    margin: 0 0 0.4em;
   }
 
   .book-prose blockquote p:last-child {
     margin-bottom: 0;
+  }
+
+  /* Chapter opening epigraph (motto placed directly under the chapter title). */
+  .book-prose .chapter-opening + blockquote {
+    margin: 0 0 1.6em;
+    font-size: 0.92em;
+    line-height: 1.5;
   }
 
   .book-prose hr {
@@ -259,20 +329,26 @@ button {
     margin: 0;
   }
 
-  .chapter-eyebrow {
+  .book-prose .chapter-eyebrow {
     margin: 0 0 0.45em !important;
     font-size: 0.72em;
     font-weight: 700;
     letter-spacing: 0.22em;
     text-transform: uppercase;
+    text-indent: 0;
+    text-align: left;
+    hyphens: none;
     opacity: 0.62;
   }
 
-  .chapter-subtitle {
+  .book-prose .chapter-subtitle {
     margin: 0.45em 0 0 !important;
     font-size: 1.05em;
     font-style: italic;
     line-height: 1.45;
+    text-indent: 0;
+    text-align: left;
+    hyphens: none;
     opacity: 0.76;
   }
 
@@ -286,34 +362,42 @@ button {
   }
 
   .part-opening--with-body {
-    padding-top: 18%;
+    padding-top: 24%;
     padding-bottom: 1.4em;
     break-after: avoid;
     page-break-after: avoid;
   }
 
-  .part-eyebrow {
+  .book-prose .part-eyebrow {
     margin: 0 0 0.75em !important;
     font-size: 0.8em;
     font-weight: 700;
     letter-spacing: 0.28em;
     text-transform: uppercase;
+    text-indent: 0;
+    text-align: center;
+    hyphens: none;
     opacity: 0.68;
   }
 
-  .part-title {
+  .book-prose .part-title {
     margin: 0 !important;
     font-size: 2.15em !important;
     line-height: 1.18 !important;
     letter-spacing: -0.02em;
+    text-align: center;
+    hyphens: none;
   }
 
-  .part-subtitle {
+  .book-prose .part-subtitle {
     margin: 0.8em auto 0 !important;
     max-width: 82%;
     font-size: 1.05em;
     font-style: italic;
     line-height: 1.5;
+    text-indent: 0;
+    text-align: center;
+    hyphens: none;
     opacity: 0.78;
   }
 
@@ -394,6 +478,9 @@ button {
 
   .toc-flow .toc-segment p {
     margin: 0.85em 0 0.2em;
+    text-indent: 0;
+    text-align: left;
+    hyphens: none;
   }
 
   /* Keep a chapter line together with its bullet points. */
@@ -413,5 +500,29 @@ button {
 
   .toc-flow .toc-segment hr {
     margin: 1.2em auto;
+  }
+
+  /* Inline editorial notes — visible only in the editor's draft preview, never in PDF. */
+  .editorial-note-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.3em;
+    margin: 0.1em 0.25em;
+    padding: 0.12em 0.55em;
+    border: 1px solid #d99d67;
+    border-radius: 0.45em;
+    background: #fef3c7;
+    color: #7c2d12;
+    font-family: var(--font-sans);
+    font-size: 0.78em;
+    font-style: normal;
+    font-weight: 600;
+    line-height: 1.35;
+    vertical-align: baseline;
+    box-shadow: 0 1px 2px rgba(124, 45, 18, 0.08);
+  }
+
+  .editorial-note-icon {
+    font-size: 0.9em;
   }
 }

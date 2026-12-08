@@ -1,6 +1,11 @@
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { stripDuplicateTitleHeading } from "@/lib/chapters";
+import {
+  bindPolishOrphans,
+  formatEditorialNotesForPreview,
+  stripDuplicateTitleHeading,
+  stripEditorialNotes,
+} from "@/lib/chapters";
 
 /*
  * What actually lands on the book's pages. The print layout, the chapter editor
@@ -11,20 +16,52 @@ import { stripDuplicateTitleHeading } from "@/lib/chapters";
  * as client ones.
  */
 
+const NOTE_COMPONENTS: Components = {
+  a({ href, children, ...props }) {
+    if (href?.startsWith("#editorial-note-")) {
+      return (
+        <span className="editorial-note-chip" title="Uwaga robocza (niewidoczna w podglądzie książki i PDF)">
+          <span className="editorial-note-icon" aria-hidden="true">
+            📌
+          </span>
+          {children}
+        </span>
+      );
+    }
+    return (
+      <a href={href} {...props}>
+        {children}
+      </a>
+    );
+  },
+};
+
+function prepareMarkdownBody(content: string, showNotes: boolean): string {
+  const prepared = showNotes
+    ? formatEditorialNotesForPreview(content)
+    : stripEditorialNotes(content);
+  return bindPolishOrphans(prepared);
+}
+
 export function ChapterFlowContent({
   title,
   subtitle,
   eyebrow,
   content,
+  showNotes = false,
 }: {
   title: string;
   subtitle?: string;
   eyebrow?: string;
   content: string;
+  showNotes?: boolean;
 }) {
   const cleanSubtitle = subtitle?.trim();
   const cleanEyebrow = eyebrow?.trim();
-  const bodyContent = stripDuplicateTitleHeading(title, content);
+  const bodyContent = prepareMarkdownBody(
+    stripDuplicateTitleHeading(title, content),
+    showNotes
+  );
 
   return (
     <>
@@ -33,7 +70,12 @@ export function ChapterFlowContent({
         <h2 className="text-3xl font-bold">{title}</h2>
         {cleanSubtitle && <p className="chapter-subtitle">{cleanSubtitle}</p>}
       </div>
-      <ReactMarkdown remarkPlugins={[remarkGfm]}>{bodyContent}</ReactMarkdown>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={showNotes ? NOTE_COMPONENTS : undefined}
+      >
+        {bodyContent}
+      </ReactMarkdown>
     </>
   );
 }
@@ -43,15 +85,18 @@ export function PartFlowContent({
   subtitle,
   eyebrow,
   content,
+  showNotes = false,
 }: {
   title: string;
   subtitle?: string;
   eyebrow?: string;
   content: string;
+  showNotes?: boolean;
 }) {
   const cleanSubtitle = subtitle?.trim();
   const cleanEyebrow = eyebrow?.trim();
-  const hasBody = content.trim().length > 0;
+  const bodyContent = prepareMarkdownBody(content, showNotes);
+  const hasBody = bodyContent.trim().length > 0;
 
   return (
     <>
@@ -63,7 +108,12 @@ export function PartFlowContent({
       </div>
       {hasBody && (
         <div className="part-body">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={showNotes ? NOTE_COMPONENTS : undefined}
+          >
+            {bodyContent}
+          </ReactMarkdown>
         </div>
       )}
     </>
@@ -76,12 +126,14 @@ export function ManuscriptFlowContent({
   subtitle,
   eyebrow,
   content,
+  showNotes = false,
 }: {
   kind?: "part" | "chapter";
   title: string;
   subtitle?: string;
   eyebrow?: string;
   content: string;
+  showNotes?: boolean;
 }) {
   if (kind === "part") {
     return (
@@ -90,6 +142,7 @@ export function ManuscriptFlowContent({
         subtitle={subtitle}
         eyebrow={eyebrow}
         content={content}
+        showNotes={showNotes}
       />
     );
   }
@@ -99,6 +152,7 @@ export function ManuscriptFlowContent({
       subtitle={subtitle}
       eyebrow={eyebrow}
       content={content}
+      showNotes={showNotes}
     />
   );
 }
@@ -124,19 +178,26 @@ export function TocFlowContent({
   segments,
   autoEntries,
   pageNumbers,
+  showNotes = false,
 }: {
   segments: TocSegment[];
   /** Used when the book has no hand-written contents chapters. */
   autoEntries: TocEntry[];
   /** Page per entry id, for the generated list. */
   pageNumbers?: Record<string, number | undefined>;
+  showNotes?: boolean;
 }) {
   if (segments.length > 0) {
     return (
       <>
         {segments.map((segment) => (
           <div key={segment.id} data-segment={segment.id} className="toc-segment">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{segment.content}</ReactMarkdown>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={showNotes ? NOTE_COMPONENTS : undefined}
+            >
+              {prepareMarkdownBody(segment.content, showNotes)}
+            </ReactMarkdown>
           </div>
         ))}
       </>

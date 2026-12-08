@@ -2,7 +2,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/version-1.1.0-blue.svg?style=for-the-badge)](https://github.com/takzen/book-forge/releases)
+[![Version](https://img.shields.io/badge/version-1.6.0-blue.svg?style=for-the-badge)](https://github.com/takzen/book-forge/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=for-the-badge)](./LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-44-47848F?style=for-the-badge&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
@@ -43,7 +43,8 @@ New Book ➔ Add Chapters & Outline ➔ Write in Markdown ➔ Add Local Images �
 
 ### ✍️ 2. Markdown Editor & Live Preview
 - **Split-Screen Studio**: Dual-pane editor with live rendered preview using `react-markdown` and `remark-gfm`.
-- **Formatting Toolbar & Hotkeys**: Quick shortcuts for headings (H1–H3), bold, italic, blockquotes, ordered/unordered lists, code, and links.
+- **Formatting Toolbar & Hotkeys**: Quick shortcuts for section headings, bold, italic, blockquotes, ordered/unordered lists, code, links, and inline editorial notes (`📌 Uwaga`, `Ctrl+Shift+M` — rendered as draft chips in the editor and stripped automatically from Book Preview, PDF export, and word counts).
+- **Native Spellcheck (PL + EN)**: Built-in Chromium spellchecker in Electron with Polish & English dictionaries, right-click spelling suggestions, custom dictionary additions, and a menu toggle.
 - **Embedded Media**: Upload local PNG, JPG, WebP, and GIF images (up to 20 MB) with 1-click Markdown embedding.
 - **Real-Time Autosave**: Background autosave with non-intrusive status indicators so you never lose your progress.
 
@@ -53,7 +54,7 @@ New Book ➔ Add Chapters & Outline ➔ Write in Markdown ➔ Add Local Images �
 - **300 DPI High-Resolution Export**: Renders a print-ready PNG cover and automatically binds it to your book's PDF output.
 
 ### 📖 4. Manuscript Preview & PDF Export
-- **Print-Aware Book Template**: Seamless layout rendering cover page, half-title / title page, automatic Table of Contents (TOC), and paginated chapters.
+- **Print-Aware Book Typesetting**: Seamless layout rendering cover page, half-title / title page, Part divider pages, automatic Table of Contents (TOC), and classic Polish book typography (justified text with automatic hyphenation, first-line paragraph indents, render-time binding of Polish single-letter orphans, epigraph styling, and paired figure captions).
 - **Precise Page Breaks**: Built-in CSS Paged Media (`@page`, `break-after: page`) ensuring clean transitions between chapters.
 - **Custom Typography**: Adjust font families (Serif, Sans, Monospace), font size, line height, and margins.
 - **Dual Export Options**:

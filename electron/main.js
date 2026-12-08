@@ -147,10 +147,21 @@ function createMenu() {
         { role: "undo" },
         { role: "redo" },
         { type: "separator" },
-        { role: "cut" },
-        { role: "copy" },
-        { role: "paste" },
-        { role: "selectAll" },
+        { role: "cut", label: "Wytnij" },
+        { role: "copy", label: "Kopiuj" },
+        { role: "paste", label: "Wklej" },
+        { role: "selectAll", label: "Zaznacz wszystko" },
+        { type: "separator" },
+        {
+          label: "Sprawdzanie pisowni (PL + EN)",
+          type: "checkbox",
+          checked: true,
+          click: (menuItem) => {
+            if (mainWindow) {
+              mainWindow.webContents.session.setSpellCheckerEnabled(menuItem.checked);
+            }
+          },
+        },
       ],
     },
     {
@@ -207,7 +218,65 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: true,
     },
+  });
+
+  // Configure native Polish + English spellchecker (Chromium Hunspell).
+  const session = mainWindow.webContents.session;
+  try {
+    const available = session.availableSpellCheckerLanguages || [];
+    const desired = ["pl", "en-US"].filter((lang) => available.includes(lang));
+    if (desired.length > 0) {
+      session.setSpellCheckerLanguages(desired);
+    }
+    session.setSpellCheckerEnabled(true);
+  } catch (err) {
+    console.warn("Could not configure spellchecker languages:", err);
+  }
+
+  // Right-click context menu with spelling suggestions & Polish edit actions.
+  mainWindow.webContents.on("context-menu", (_event, params) => {
+    const menuItems = [];
+
+    if (params.misspelledWord) {
+      if (params.dictionarySuggestions && params.dictionarySuggestions.length > 0) {
+        for (const suggestion of params.dictionarySuggestions.slice(0, 7)) {
+          menuItems.push({
+            label: suggestion,
+            click: () => mainWindow.webContents.replaceMisspelling(suggestion),
+          });
+        }
+      } else {
+        menuItems.push({ label: "(Brak podpowiedzi)", enabled: false });
+      }
+
+      menuItems.push({ type: "separator" });
+      menuItems.push({
+        label: `Dodaj „${params.misspelledWord}” do słownika`,
+        click: () => session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      });
+      menuItems.push({ type: "separator" });
+    }
+
+    if (params.isEditable) {
+      menuItems.push(
+        { role: "undo", label: "Cofnij" },
+        { role: "redo", label: "Ponów" },
+        { type: "separator" },
+        { role: "cut", label: "Wytnij" },
+        { role: "copy", label: "Kopiuj" },
+        { role: "paste", label: "Wklej" },
+        { type: "separator" },
+        { role: "selectAll", label: "Zaznacz wszystko" }
+      );
+    } else if (params.selectionText) {
+      menuItems.push({ role: "copy", label: "Kopiuj" });
+    }
+
+    if (menuItems.length > 0) {
+      Menu.buildFromTemplate(menuItems).popup({ window: mainWindow });
+    }
   });
 
   createMenu();

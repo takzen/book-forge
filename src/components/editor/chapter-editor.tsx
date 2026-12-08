@@ -23,12 +23,15 @@ import { useBookPageMap } from "@/components/pagination/book-page-map";
 import { ManuscriptFlowContent, TocFlowContent } from "@/components/pagination/flow-content";
 import { PagedFlow } from "@/components/pagination/paged-flow";
 import {
+  type EditorialNote,
   annotateManuscript,
   countWords,
+  extractEditorialNotes,
   extractLeadingPartHeading,
   isPartChapter,
   isSectionChapter,
   isTocChapter,
+  removeEditorialNoteAt,
 } from "@/lib/chapters";
 import { FRONT_MATTER_PAGES, type PageLayout } from "@/lib/page-layout";
 
@@ -80,6 +83,8 @@ export function ChapterEditor({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("split");
+  const [showNotesInPreview, setShowNotesInPreview] = useState(true);
+  const [notesExpanded, setNotesExpanded] = useState(true);
   const isTocPage = isTocChapter({ id: chapterId, title, type: chapterType });
   const isPartPage = isPartChapter({ id: chapterId, title, type: chapterType });
   const isSectionPage = isSectionChapter({ id: chapterId, title, type: chapterType });
@@ -130,6 +135,7 @@ export function ChapterEditor({
   const wordCount = countWords(content);
   const charCount = content.length;
   const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
+  const editorialNotes = useMemo(() => extractEditorialNotes(content), [content]);
 
   /**
    * What the server currently holds. Keeping it as state (rather than deriving
@@ -318,9 +324,42 @@ export function ChapterEditor({
     });
   }
 
+  // Editorial Note helpers
+  function insertEditorialNote() {
+    wrapSelection("{{! ", " }}", "wpisz uwagę");
+  }
+
+  function jumpToNote(note: EditorialNote) {
+    if (viewMode === "preview") {
+      setViewMode("split");
+    }
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(note.start, note.end);
+      const ratio = note.start / Math.max(1, content.length);
+      const targetScroll = Math.max(
+        0,
+        ratio * textarea.scrollHeight - textarea.clientHeight / 3
+      );
+      textarea.scrollTop = targetScroll;
+    });
+  }
+
+  function resolveNote(note: EditorialNote) {
+    setContent((curr) => removeEditorialNoteAt(curr, note.start, note.end));
+  }
+
   // Keyboard shortcut handlers
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     const isMeta = e.ctrlKey || e.metaKey;
+
+    if (isMeta && e.shiftKey && e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      insertEditorialNote();
+      return;
+    }
 
     if (isMeta && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -573,6 +612,8 @@ export function ChapterEditor({
           onChange={(e) => setTitle(e.target.value)}
           maxLength={180}
           required
+          lang="pl"
+          spellCheck
           placeholder={
             isPartPage
               ? "Tytuł części (np. Początek drogi)..."
@@ -588,6 +629,8 @@ export function ChapterEditor({
             value={subtitle}
             onChange={(e) => setSubtitle(e.target.value)}
             maxLength={240}
+            lang="pl"
+            spellCheck
             placeholder={
               isPartPage
                 ? "Podtytuł lub motto części (opcjonalnie)..."
@@ -720,6 +763,17 @@ export function ChapterEditor({
           <span>🖼 {uploading ? "Wgrywanie…" : "Dodaj obraz"}</span>
         </label>
 
+        {/* Inline editorial note button */}
+        <button
+          type="button"
+          onClick={insertEditorialNote}
+          title="Wstaw własną uwagę roboczą {{! ... }} (Ctrl+Shift+M) — widoczna tylko podczas edycji, ukryta w PDF"
+          className="inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-900 transition hover:bg-amber-200/80"
+        >
+          <span>📌</span>
+          <span>Uwaga</span>
+        </button>
+
         {/* Generate / Refresh / Add Table of Contents pages */}
         {isTocPage && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -781,6 +835,67 @@ export function ChapterEditor({
         </div>
       )}
 
+      {/* Editorial Notes Summary Bar (shown whenever the chapter has {{! ... }} notes) */}
+      {editorialNotes.length > 0 && (
+        <div className="mt-3 rounded-2xl border border-amber-400/55 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setNotesExpanded((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 font-bold text-amber-900 hover:underline"
+            >
+              <span>{notesExpanded ? "▾" : "▸"}</span>
+              <span>📌 Uwagi robocze ({editorialNotes.length})</span>
+              <span className="font-normal text-amber-800/75">
+                · kliknij, aby przejść · ukryte w PDF
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowNotesInPreview((prev) => !prev)}
+              title="Przełącz widoczność uwag w podglądzie obok edytora (w PDF zawsze są ukryte)"
+              className="rounded-lg border border-amber-400/50 bg-white/75 px-2 py-0.5 text-[0.7rem] font-semibold text-amber-900 transition hover:bg-amber-100"
+            >
+              {showNotesInPreview ? "👁 Widoczne w podglądzie" : "🙈 Ukryte w podglądzie"}
+            </button>
+          </div>
+
+          {notesExpanded && (
+            <div className="mt-2 flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
+              {editorialNotes.map((note) => (
+                <div
+                  key={`${note.index}-${note.start}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-xl border border-amber-400/60 bg-white/90 pl-2.5 pr-1 py-1 shadow-2xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => jumpToNote(note)}
+                    title="Przejdź do tej uwagi w tekście"
+                    className="flex min-w-0 items-center gap-1.5 text-left transition hover:text-[#b15636]"
+                  >
+                    <span className="shrink-0 rounded bg-amber-200/80 px-1 py-0.2 text-[0.65rem] font-extrabold text-amber-900">
+                      #{note.index}
+                    </span>
+                    <span className="max-w-[260px] truncate font-medium text-[#2a332a]">
+                      {note.text || "(pusta uwaga)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resolveNote(note)}
+                    title="Oznacz jako załatwione (usuń uwagę z tekstu)"
+                    className="ml-0.5 shrink-0 rounded-lg px-1.5 py-0.5 text-[0.7rem] font-bold text-emerald-700 transition hover:bg-emerald-100"
+                  >
+                    ✓
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Editor & Preview Panes */}
       <div className="mt-4 flex-1 min-h-0 grid gap-6 xl:grid-cols-2">
         {/* Editor Pane */}
@@ -802,6 +917,7 @@ export function ChapterEditor({
                   : "Wpisz treść rozdziału..."
               }
               className="h-full w-full resize-none overflow-y-auto rounded-2xl border border-[#1d241d]/15 bg-[#fdfaf3] p-6 font-mono text-sm leading-relaxed text-[#2a332a] outline-none transition focus:border-[#b15636] focus:ring-4 focus:ring-[#b15636]/10"
+              lang="pl"
               spellCheck
             />
           </div>
@@ -832,6 +948,7 @@ export function ChapterEditor({
                       segment.id === chapterId ? { ...segment, content } : segment
                     )}
                     autoEntries={[]}
+                    showNotes={showNotesInPreview}
                   />
                 </PagedFlow>
               ) : (
@@ -847,6 +964,7 @@ export function ChapterEditor({
                     subtitle={subtitle}
                     eyebrow={liveAnnotation?.eyebrow}
                     content={content}
+                    showNotes={showNotesInPreview}
                   />
                 </PagedFlow>
               )}

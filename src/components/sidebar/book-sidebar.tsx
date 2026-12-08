@@ -14,7 +14,12 @@ import {
   deleteBookFromWorkspaceAction,
   duplicateBookFromWorkspaceAction,
 } from "@/app/books/[bookId]/actions";
-import { annotateManuscript, countWords, stripPartPrefix } from "@/lib/chapters";
+import {
+  annotateManuscript,
+  countEditorialNotes,
+  countWords,
+  stripPartPrefix,
+} from "@/lib/chapters";
 
 type ChapterItem = {
   id: string;
@@ -161,6 +166,10 @@ export function BookSidebar({
   }
 
   const totalWords = chapters.reduce((sum, ch) => sum + countWords(ch.content), 0);
+  const totalNotes = chapters.reduce(
+    (sum, ch) => sum + countEditorialNotes(ch.content),
+    0
+  );
 
   async function handleMoveChapter(index: number, direction: "up" | "down") {
     const targetIndex = direction === "up" ? index - 1 : index + 1;
@@ -483,13 +492,23 @@ export function BookSidebar({
       )}
 
       {/* Chapters header */}
-      <div className="mt-8 flex items-center justify-between">
+      <div className="mt-8 flex items-center justify-between gap-2">
         <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">Struktura książki</p>
-        <span className="rounded-full bg-[#e5d2bd] px-2 py-0.5 text-[0.68rem] font-bold text-[#1d241d]">
-          {partCount > 0
-            ? `${partCount} cz. · ${chapterCount} rozdz.`
-            : `${chapterCount} ${chapterCount === 1 ? "rozdział" : "rozdz."}`}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {totalNotes > 0 && (
+            <span
+              title={`Łącznie ${totalNotes} uwag roboczych do sprawdzenia w całej książce`}
+              className="rounded-full bg-amber-200/90 px-2 py-0.5 text-[0.66rem] font-extrabold text-amber-950"
+            >
+              📌 {totalNotes}
+            </span>
+          )}
+          <span className="rounded-full bg-[#e5d2bd] px-2 py-0.5 text-[0.68rem] font-bold text-[#1d241d]">
+            {partCount > 0
+              ? `${partCount} cz. · ${chapterCount} rozdz.`
+              : `${chapterCount} ${chapterCount === 1 ? "rozdział" : "rozdz."}`}
+          </span>
+        </div>
       </div>
 
       {/* Chapters & Parts tree (drag & drop enabled) */}
@@ -502,6 +521,7 @@ export function BookSidebar({
           const isInsidePart =
             (entry.kind === "chapter" || entry.kind === "section") &&
             entry.parentPartId !== null;
+          const noteCount = countEditorialNotes(chapter.content);
           const isDragging = draggedId === chapter.id;
           const isDragTarget = dragOverId === chapter.id && draggedId !== chapter.id;
 
@@ -593,6 +613,18 @@ export function BookSidebar({
                           }`}
                         >
                           {childCount}
+                        </span>
+                      )}
+                      {noteCount > 0 && (
+                        <span
+                          title={`${noteCount} uwag roboczych`}
+                          className={`rounded-full px-1.5 py-0 text-[0.6rem] font-extrabold ${
+                            isActive
+                              ? "bg-amber-200 text-amber-950"
+                              : "bg-amber-200/90 text-amber-950"
+                          }`}
+                        >
+                          📌 {noteCount}
                         </span>
                       )}
                     </div>
@@ -738,6 +770,18 @@ export function BookSidebar({
                       </p>
                     )}
                   </div>
+                  {noteCount > 0 && (
+                    <span
+                      title={`${noteCount} uwag roboczych do sprawdzenia`}
+                      className={`ml-auto mr-1 shrink-0 rounded-full px-1.5 py-0.5 text-[0.62rem] font-extrabold ${
+                        isActive
+                          ? "bg-amber-200 text-amber-950"
+                          : "bg-amber-200/90 text-amber-950"
+                      }`}
+                    >
+                      📌 {noteCount}
+                    </span>
+                  )}
                   {isToc && (
                     <span
                       className={`ml-auto mr-1 rounded px-1.5 py-0.5 text-[0.62rem] font-bold uppercase tracking-wider ${
