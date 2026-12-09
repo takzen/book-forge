@@ -36,6 +36,7 @@ function createDatabase() {
       status TEXT NOT NULL DEFAULT 'draft',
       cover_image TEXT NOT NULL DEFAULT '',
       cover_design TEXT NOT NULL DEFAULT '',
+      back_cover_image TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -72,6 +73,11 @@ function createDatabase() {
   }
   try {
     sqlite.exec("ALTER TABLE books ADD COLUMN cover_design TEXT NOT NULL DEFAULT '';");
+  } catch {
+    // Column already exists
+  }
+  try {
+    sqlite.exec("ALTER TABLE books ADD COLUMN back_cover_image TEXT NOT NULL DEFAULT '';");
   } catch {
     // Column already exists
   }

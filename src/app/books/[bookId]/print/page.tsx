@@ -97,6 +97,10 @@ export default async function BookPrintPage({ params, searchParams }: PrintPageP
           margin: 0;
           @bottom-center { content: none; }
         }
+        @page backcover {
+          margin: 0;
+          @bottom-center { content: none; }
+        }
         html, body {
           background: #ffffff !important;
           margin: 0 !important;
@@ -112,6 +116,14 @@ export default async function BookPrintPage({ params, searchParams }: PrintPageP
           background: ${coverBackground};
           break-after: page;
           page-break-after: always;
+        }
+        .back-cover-page {
+          page: backcover;
+          width: ${pageSize.width}mm;
+          height: ${pageSize.height}mm;
+          overflow: hidden;
+          break-before: page;
+          page-break-before: always;
         }
         /* Sized against the real page box so it occupies exactly one page. */
         .front-matter-page {
@@ -192,6 +204,14 @@ export default async function BookPrintPage({ params, searchParams }: PrintPageP
           />
         </section>
       ))}
+
+      {/* 5. BACK COVER */}
+      {book.backCoverImage && (
+        <section className="back-cover-page">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={book.backCoverImage} alt="" className="h-full w-full object-cover" />
+        </section>
+      )}
     </div>
   );
 }

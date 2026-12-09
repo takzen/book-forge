@@ -27,6 +27,7 @@ type BookPreviewProps = {
   bookTitle: string;
   bookAuthor: string;
   coverImage?: string;
+  backCoverImage?: string;
   chapters: ChapterItem[];
   /** Layout from the book's saved settings; font and size can be tried out here. */
   layout: PageLayout;
@@ -43,6 +44,7 @@ export function BookPreview({
   bookTitle,
   bookAuthor,
   coverImage,
+  backCoverImage,
   chapters,
   layout: savedLayout,
 }: BookPreviewProps) {
@@ -359,6 +361,24 @@ export function BookPreview({
             </div>
           );
         })}
+
+        {/* 5. BACK COVER — full-bleed, no folio, as in print */}
+        {backCoverImage && (
+          <div
+            className="book-page relative shrink-0 overflow-hidden shadow-2xl"
+            style={{
+              width: `${pageSize.width}mm`,
+              height: `${pageSize.height}mm`,
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={backCoverImage}
+              alt="Tył okładki"
+              className="h-full w-full object-cover"
+            />
+          </div>
+        )}
 
         {measurers}
       </main>

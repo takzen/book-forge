@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { saveCoverDesignAction } from "@/app/books/[bookId]/actions";
+import { saveBackCoverImageAction, saveCoverDesignAction } from "@/app/books/[bookId]/actions";
 import { toFilenameStem } from "@/lib/filename";
 import {
   COVER_REFERENCE_WIDTH,
@@ -32,6 +32,7 @@ type CoverDesignerProps = {
   bookFormat: string;
   initialDesign?: string;
   coverImage?: string;
+  backCoverImage?: string;
 };
 
 const DEFAULT_TEMPLATES = [
@@ -280,6 +281,7 @@ export function CoverDesigner({
   bookFormat,
   initialDesign,
   coverImage: initialCoverImage,
+  backCoverImage: initialBackCoverImage,
 }: CoverDesignerProps) {
   // Parse or initialize design state
   const [design, setDesign] = useState<CoverDesignState>(() => {
@@ -309,6 +311,8 @@ export function CoverDesigner({
   const [isSaving, setIsSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [currentCoverUrl, setCurrentCoverUrl] = useState(initialCoverImage || "");
+  const [backCoverUrl, setBackCoverUrl] = useState(initialBackCoverImage || "");
+  const [uploadingBackCover, setUploadingBackCover] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [snapGuides, setSnapGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
@@ -691,6 +695,34 @@ export function CoverDesigner({
     }
   }
 
+  async function handleBackCoverUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setUploadingBackCover(true);
+    try {
+      const formData = new FormData();
+      formData.append("bookId", bookId);
+      formData.append("image", file);
+      const res = await fetch("/api/uploads", { method: "POST", body: formData });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        await saveBackCoverImageAction(bookId, data.url);
+        setBackCoverUrl(data.url);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setUploadingBackCover(false);
+    }
+  }
+
+  async function handleRemoveBackCover() {
+    await saveBackCoverImageAction(bookId, "");
+    setBackCoverUrl("");
+  }
+
   // Handle image upload for elements or background
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>, target: "background" | "element") {
     const file = e.target.files?.[0];
@@ -1054,6 +1086,58 @@ export function CoverDesigner({
                 </button>
               ))}
             </div>
+          </div>
+          {/* Back Cover (IV strona okładki) */}
+          <div className="mt-6 border-t border-[#1d241d]/15 pt-5">
+            <p className="text-xs font-bold tracking-[0.16em] text-[#66705f] uppercase">
+              Tył okładki (IV strona)
+            </p>
+            <p className="mt-1 text-[0.7rem] leading-relaxed text-[#66705f]">
+              Wyświetla się na samym końcu podglądu książki oraz eksportu PDF (bez numeru strony).
+            </p>
+            {backCoverUrl ? (
+              <div className="mt-3 space-y-2">
+                <div
+                  className="overflow-hidden rounded-xl border border-[#1d241d]/15 shadow-sm"
+                  style={{ aspectRatio: `${coverAspect.widthMm} / ${coverAspect.heightMm}` }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={backCoverUrl}
+                    alt="Podgląd tylnej okładki"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="inline-flex cursor-pointer items-center justify-center rounded-xl border border-[#1d241d]/15 bg-[#fdfaf3] px-2.5 py-2 text-xs font-semibold text-[#1d241d] transition hover:border-[#b15636]">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={handleBackCoverUpload}
+                    />
+                    {uploadingBackCover ? "Wysyłanie…" : "Podmień"}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleRemoveBackCover}
+                    className="rounded-xl border border-[#b15636]/25 bg-[#fdfaf3] px-2.5 py-2 text-xs font-semibold text-[#b15636] transition hover:bg-[#b15636]/10"
+                  >
+                    Usuń
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <label className="mt-3 flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1d241d]/25 bg-[#fdfaf3] p-3 text-xs font-semibold text-[#1d241d] transition hover:border-[#b15636]">
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={handleBackCoverUpload}
+                />
+                <span>{uploadingBackCover ? "Wysyłanie…" : "+ Wgraj tył okładki (PNG/JPG)"}</span>
+              </label>
+            )}
           </div>
         </aside>
 

@@ -9,6 +9,7 @@ export const books = sqliteTable("books", {
   status: text("status").notNull().default("draft"),
   coverImage: text("cover_image").notNull().default(""),
   coverDesign: text("cover_design").notNull().default(""),
+  backCoverImage: text("back_cover_image").notNull().default(""),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });

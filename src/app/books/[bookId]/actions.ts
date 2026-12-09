@@ -264,19 +264,37 @@ export async function saveCoverDesignAction({
   bookId,
   coverDesign,
   coverImage,
+  backCoverImage,
 }: {
   bookId: string;
-  coverDesign: string;
+  coverDesign?: string;
   coverImage?: string;
+  backCoverImage?: string;
 }) {
   if (!bookId) {
     return { success: false, error: "Invalid book ID" };
   }
 
   const { updateBookCover } = await import("@/lib/books");
-  updateBookCover({ id: bookId, coverDesign, coverImage });
+  updateBookCover({ id: bookId, coverDesign, coverImage, backCoverImage });
   revalidatePath(`/books/${bookId}`);
   revalidatePath(`/books/${bookId}/cover`);
+  revalidatePath(`/books/${bookId}/preview`);
+  revalidatePath(`/books/${bookId}/print`);
+  return { success: true };
+}
+
+export async function saveBackCoverImageAction(bookId: string, backCoverImage: string) {
+  if (!bookId || !getBook(bookId)) {
+    return { success: false, error: "Invalid book ID" };
+  }
+
+  const { updateBookCover } = await import("@/lib/books");
+  updateBookCover({ id: bookId, backCoverImage });
+  revalidatePath(`/books/${bookId}`);
+  revalidatePath(`/books/${bookId}/cover`);
+  revalidatePath(`/books/${bookId}/preview`);
+  revalidatePath(`/books/${bookId}/print`);
   return { success: true };
 }
 

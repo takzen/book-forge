@@ -24,6 +24,7 @@ export default async function BookCoverPage({ params }: CoverPageProps) {
       bookFormat={book.format}
       initialDesign={book.coverDesign}
       coverImage={book.coverImage}
+      backCoverImage={book.backCoverImage}
     />
   );
 }

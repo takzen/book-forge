@@ -137,15 +137,18 @@ export function updateBookCover({
   id,
   coverDesign,
   coverImage,
+  backCoverImage,
 }: {
   id: string;
   coverDesign?: string;
   coverImage?: string;
+  backCoverImage?: string;
 }) {
   const now = Date.now();
   const updates: Record<string, unknown> = { updatedAt: now };
   if (coverDesign !== undefined) updates.coverDesign = coverDesign;
   if (coverImage !== undefined) updates.coverImage = coverImage;
+  if (backCoverImage !== undefined) updates.backCoverImage = backCoverImage;
 
   getDb().update(books).set(updates).where(eq(books.id, id)).run();
 }
@@ -647,6 +650,7 @@ export async function duplicateBook(bookId: string) {
   const urlRegex = new RegExp(`/api/uploads/${bookId}/`, "g");
   const newCoverImage = (original.coverImage || "").replace(urlRegex, `/api/uploads/${newBookId}/`);
   const newCoverDesign = (original.coverDesign || "").replace(urlRegex, `/api/uploads/${newBookId}/`);
+  const newBackCoverImage = (original.backCoverImage || "").replace(urlRegex, `/api/uploads/${newBookId}/`);
 
   db.transaction((tx) => {
     tx.insert(books)
@@ -659,6 +663,7 @@ export async function duplicateBook(bookId: string) {
         status: original.status,
         coverImage: newCoverImage,
         coverDesign: newCoverDesign,
+        backCoverImage: newBackCoverImage,
         createdAt: now,
         updatedAt: now,
       })
@@ -728,6 +733,7 @@ export async function exportBookToZip(bookId: string): Promise<{ filename: strin
       status: book.status,
       coverDesign: book.coverDesign,
       coverImage: book.coverImage,
+      backCoverImage: book.backCoverImage,
     },
     settings: {
       fontFamily: settings.fontFamily,
@@ -843,6 +849,7 @@ export async function importBookFromZip(zipBuffer: Buffer): Promise<string> {
 
   const coverDesign = replaceUploadUrls(bookData.coverDesign ?? "");
   const coverImage = replaceUploadUrls(bookData.coverImage ?? "");
+  const backCoverImage = replaceUploadUrls(bookData.backCoverImage ?? "");
 
   db.transaction((tx) => {
     tx.insert(books)
@@ -857,6 +864,7 @@ export async function importBookFromZip(zipBuffer: Buffer): Promise<string> {
         status: bookData.status ?? "draft",
         coverDesign,
         coverImage,
+        backCoverImage,
         createdAt: now,
         updatedAt: now,
       })

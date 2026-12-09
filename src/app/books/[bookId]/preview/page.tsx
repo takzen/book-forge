@@ -26,6 +26,7 @@ export default async function BookPreviewPage({ params }: PreviewPageProps) {
       bookTitle={book.title}
       bookAuthor={book.author}
       coverImage={book.coverImage}
+      backCoverImage={book.backCoverImage}
       chapters={chapters}
       layout={buildPageLayout(book.format, settings)}
     />

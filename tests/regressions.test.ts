@@ -9,10 +9,12 @@ import {
   exportBookToZip,
   extractPartFromChapter,
   generateTocMarkdown,
+  getBook,
   getBookSettings,
   importBookFromZip,
   listChapters,
   reorderChapters,
+  updateBookCover,
   updateBookSettings,
   updateChapter,
   updateChapterType,
@@ -505,5 +507,38 @@ describe("inline editorial notes", () => {
     expect(bindPolishOrphans(fenced)).toBe(
       "Przed w\u00A0tekstem\n```\nw bloku i z kodem\n```\nPo z\u00A0tekstem"
     );
+  });
+});
+
+describe("back cover persistence", () => {
+  it("saves backCoverImage and rewrites its upload URL across duplicate and ZIP roundtrip", async () => {
+    const bookId = createBook({ title: "Back Cover Test", format: "a5" });
+    let dupBookId: string | undefined;
+    let importedBookId: string | undefined;
+
+    try {
+      const backUrl = `/api/uploads/${bookId}/11111111-2222-3333-4444-555555555555.png`;
+      updateBookCover({ id: bookId, backCoverImage: backUrl });
+      expect(getBook(bookId)?.backCoverImage).toBe(backUrl);
+
+      dupBookId = await duplicateBook(bookId);
+      expect(getBook(dupBookId)?.backCoverImage).toBe(
+        `/api/uploads/${dupBookId}/11111111-2222-3333-4444-555555555555.png`
+      );
+
+      const { buffer } = await exportBookToZip(bookId);
+      importedBookId = await importBookFromZip(buffer);
+      expect(getBook(importedBookId)?.backCoverImage).toBe(
+        `/api/uploads/${importedBookId}/11111111-2222-3333-4444-555555555555.png`
+      );
+
+      // Clearing back cover works cleanly.
+      updateBookCover({ id: bookId, backCoverImage: "" });
+      expect(getBook(bookId)?.backCoverImage).toBe("");
+    } finally {
+      await deleteBook(bookId);
+      if (dupBookId) await deleteBook(dupBookId);
+      if (importedBookId) await deleteBook(importedBookId);
+    }
   });
 });
